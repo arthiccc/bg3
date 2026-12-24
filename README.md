@@ -1,5 +1,9 @@
 # bg3
 
+[![download for windows](https://img.shields.io/badge/%E2%AC%87%20download%20for%20windows-ff9f2e?style=for-the-badge)](https://github.com/arthiccc/bg3/releases/latest/download/bg3.exe)
+
+one exe, no install. needs bg3 on the same pc.
+
 [![build](https://github.com/arthiccc/bg3/actions/workflows/build.yml/badge.svg)](https://github.com/arthiccc/bg3/actions/workflows/build.yml)
 
 **bg3 items, spells, classes and enemies. offline. one exe.**
@@ -38,7 +42,9 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust). built w
 
 ## run it
 
-open the exe. if it doesn't find the game by itself, paste the folder's path at the top right or drop the folder on the window. it's the one w/ `Data` and `bin` inside.
+open the exe. windows may say it "protected your pc" cuz the exe isn't signed: click **more info**, then **run anyway**.
+
+if it doesn't find the game by itself, paste the folder's path at the top right or drop the folder on the window. it's the one w/ `Data` and `bin` inside.
 
 to test against a real install: `BG3_PATH="D:\...\Baldurs Gate 3" cargo test`
 
