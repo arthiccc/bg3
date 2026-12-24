@@ -382,6 +382,7 @@ impl App {
         egui::ScrollArea::vertical().id_salt(("rows", self.f.tab as u8, self.f.view as u8)).auto_shrink(false).show_rows(ui, ICON + 6.0, self.rows.len(), |ui, range| {
             for n in &self.rows[range] {
                 let n = *n;
+                let mut sub = String::new();
                 let (name, icon, note, color, on) = match self.f.tab {
                     Tab::Items => {
                         let i = &r.items[n];
@@ -415,8 +416,8 @@ impl App {
                             }
                             View::Talks => {
                                 let t = &q.talks[n];
-                                let short: String = t.about.chars().take(26).collect();
-                                (t.title.as_str(), "", if t.about == t.title { act(t.act) } else { short }, plain, self.open.talk == n)
+                                sub = short(t.opening(), 48);
+                                (t.title.as_str(), "", act(t.act), plain, self.open.talk == n)
                             }
                             View::Missable => (if areas[n].1.is_empty() { "Elsewhere" } else { areas[n].1.as_str() }, "", act(areas[n].0), plain, self.open.area == n),
                         }
@@ -440,7 +441,15 @@ impl App {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add(egui::Label::new(RichText::new(note).small().color(DIM)).selectable(false));
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(RichText::new(name).color(color)).truncate().selectable(false));
+                        if sub.is_empty() {
+                            ui.add(egui::Label::new(RichText::new(name).color(color)).truncate().selectable(false));
+                        } else {
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 0.0;
+                                ui.add(egui::Label::new(RichText::new(name).color(color)).truncate().selectable(false));
+                                ui.add(egui::Label::new(RichText::new(&sub).size(10.5).color(DIM)).truncate().selectable(false));
+                            });
+                        }
                     });
                 });
                 let id = match self.f.tab {
@@ -1293,6 +1302,26 @@ fn check(roll: &(String, Option<i32>)) -> String {
     }
 }
 
+/// The start of a long line.
+fn short(s: &str, n: usize) -> String {
+    let s = s.replace('\n', " ");
+    if s.chars().count() <= n {
+        return s;
+    }
+    let cut: String = s.chars().take(n).collect();
+    format!("{}...", cut.rsplit_once(' ').map_or(cut.as_str(), |x| x.0).trim_end_matches([',', '.', ' ']))
+}
+
+/// "Name: what they say"
+fn spoken(ui: &mut Ui, who: &str, line: &str) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let who = if who.is_empty() { "They" } else { who };
+        ui.label(RichText::new(format!("{who}:")).strong().color(GOLD));
+        ui.label(if who == "Narrator" { RichText::new(line).italics() } else { RichText::new(line) });
+    });
+}
+
 fn paid(xp: Option<(i32, i32)>) -> String {
     match xp {
         Some((a, b)) if a == b => format!("{a} XP"),
@@ -1330,9 +1359,30 @@ impl App {
 
     fn talk_link(&mut self, ui: &mut Ui, q: &Quests, t: usize) {
         let talk = &q.talks[t];
-        let name = if talk.about == talk.title { talk.title.clone() } else { format!("{} ({})", talk.title, talk.about) };
-        if ui.link(name).clicked() {
-            self.visit(Tab::Quests, |o| (o.view, o.talk) = (View::Talks, t));
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            if ui.link(&talk.title).on_hover_text("Read the whole conversation").clicked() {
+                self.visit(Tab::Quests, |o| (o.view, o.talk) = (View::Talks, t));
+            }
+            self.talk_place(ui, q, t);
+            let open = talk.opening();
+            if !open.is_empty() {
+                ui.label(RichText::new(format!("starts with \"{}\"", short(open, 60))).size(12.5).color(DIM));
+            }
+        });
+    }
+
+    fn talk_place(&mut self, ui: &mut Ui, q: &Quests, t: usize) {
+        let Some(p) = &q.talks[t].place else { return };
+        match p.map.zip(p.at) {
+            Some((m, at)) => {
+                if ui.link(RichText::new(&p.area).size(12.5).color(DIM)).on_hover_text("Show on the map").clicked() {
+                    self.visit(Tab::Maps, |o| (o.map, o.spot) = (m as usize, Some(at)));
+                }
+            }
+            None => {
+                ui.label(RichText::new(&p.area).size(12.5).color(DIM));
+            }
         }
     }
 
@@ -1352,39 +1402,73 @@ impl App {
         }
     }
 
-    /// The choices that lead to a step.
+    /// The conversations that lead to a step, and what to say in them.
     fn ways(&mut self, ui: &mut Ui, q: &Quests, at: (usize, usize)) {
-        const FEW: usize = 4;
         let all = q.paths.get(&at).map_or(&[][..], |v| v);
-        let mut said: Vec<&str> = vec![];
-        for (t, c, ok) in all {
-            let ch = &q.talks[*t].choices[*c];
-            if said.contains(&ch.say.as_str()) {
-                continue;
+        let s = &q.quests[at.0].steps[at.1];
+        if all.is_empty() {
+            if !s.causes.is_empty() {
+                ui.label(RichText::new(format!("Happens when: {}", s.causes.iter().take(3).cloned().collect::<Vec<_>>().join("; "))).size(12.5).color(DIM));
             }
-            if said.len() == FEW {
-                ui.label(RichText::new("and other lines in the same conversations").size(12.5).color(DIM));
-                break;
-            }
-            said.push(&ch.say);
+            return;
+        }
+        let mut talks: Vec<usize> = all.iter().map(|x| x.0).collect();
+        talks.dedup();
+        for t in talks.iter().take(3).copied() {
+            let talk = &q.talks[t];
+            ui.add_space(3.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                ui.label(RichText::new("Say").size(12.5).color(DIM));
-                ui.label(RichText::new(format!("\"{}\"", ch.say)).italics());
-                if let Some(r) = &ch.roll {
-                    ui.label(RichText::new(format!("{}{}", check(r), if *ok { "" } else { ", failed" })).size(12.5).color(GOLD));
+                ui.label("Talk to");
+                if ui.link(RichText::new(&talk.title).strong()).on_hover_text("Read the whole conversation").clicked() {
+                    self.visit(Tab::Quests, |o| (o.view, o.talk) = (View::Talks, t));
                 }
-                if !ch.only.is_empty() {
-                    ui.label(RichText::new(ch.only.join(", ")).size(12.5).color(DIM));
+                self.talk_place(ui, q, t);
+            });
+            let mut parts: Vec<usize> = all.iter().filter(|x| x.0 == t).map(|x| talk.part_of(x.1)).collect();
+            parts.dedup();
+            ui.indent(("way", at, t), |ui| {
+                let mut said: Vec<&str> = vec![];
+                for p in parts.iter().take(3).copied() {
+                    let part = &talk.parts[p];
+                    let mut picks: Vec<&(usize, usize, bool)> = all.iter().filter(|x| x.0 == t && talk.part_of(x.1) == p && !said.contains(&talk.choices[x.1].say.as_str())).collect();
+                    picks.dedup_by_key(|x| &talk.choices[x.1].say);
+                    if picks.is_empty() {
+                        continue;
+                    }
+                    match part.scene.last() {
+                        Some((who, line)) => spoken(ui, who, &short(line, 160)),
+                        None if !part.from.is_empty() => {
+                            ui.label(RichText::new(format!("After you say \"{}\"", short(&part.from[part.from.len() - 1], 90))).color(DIM));
+                        }
+                        None => {}
+                    }
+                    ui.label(RichText::new(if picks.len() > 1 { "Answer with any of these:" } else { "Answer:" }).size(12.5).color(DIM));
+                    for x in picks.iter().take(4) {
+                        let c = &talk.choices[x.1];
+                        said.push(&c.say);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 7.0;
+                            ui.label("•");
+                            ui.label(RichText::new(&c.say).color(Color32::WHITE));
+                            if let Some(roll) = &c.roll {
+                                ui.label(RichText::new(format!("{} {}", if x.2 { "pass" } else { "fail" }, check(roll))).size(12.5).color(GOLD));
+                            }
+                            if !c.only.is_empty() {
+                                ui.label(RichText::new(format!("only for {}", c.only.join(", "))).size(12.5).color(DIM));
+                            }
+                            approval(ui, if x.2 { &c.good } else { &c.bad });
+                        });
+                    }
+                    if picks.len() > 4 {
+                        ui.label(RichText::new(format!("and {} more, see the whole conversation", picks.len() - 4)).size(12.5).color(DIM));
+                    }
+                    ui.add_space(4.0);
                 }
-                approval(ui, if *ok { &ch.good } else { &ch.bad });
-                ui.label(RichText::new("to").size(12.5).color(DIM));
-                self.talk_link(ui, q, *t);
             });
         }
-        let s = &q.quests[at.0].steps[at.1];
-        if all.is_empty() && !s.causes.is_empty() {
-            ui.label(RichText::new(format!("Set off by: {}", s.causes.iter().take(3).cloned().collect::<Vec<_>>().join(", "))).size(12.5).color(DIM));
+        if talks.len() > 3 {
+            ui.label(RichText::new(format!("and {} other conversations, listed at the bottom", talks.len() - 3)).size(12.5).color(DIM));
         }
     }
 
@@ -1403,6 +1487,9 @@ impl App {
         .response
         .on_hover_text(if s.note.is_empty() { &s.id } else { &s.note });
         ui.indent(("step", at), |ui| {
+            if !s.goal.is_empty() && !s.closes {
+                ui.label(RichText::new(format!("To do: {}", s.goal)).color(GOLD));
+            }
             self.rewards(ui, db, &s.rewards);
             self.ways(ui, q, at);
         });
@@ -1494,11 +1581,12 @@ impl App {
                 }
             });
         };
+        let mut along: Vec<usize> = (0..x.steps.len()).filter(|i| !x.steps[*i].closes && !ends.contains(i) && real(&&x.steps[*i])).collect();
+        along.sort_by_key(|i| x.steps[*i].order);
+        part(self, ui, format!("Step by step ({})", along.len()), &along);
         part(self, ui, format!("Ways it can end ({})", ends.len()), &ends);
         let lost: Vec<usize> = (0..x.steps.len()).filter(|i| x.steps[*i].closes && x.steps[*i].missed && real(&&x.steps[*i])).collect();
         part(self, ui, format!("If you leave it ({})", lost.len()), &lost);
-        let along: Vec<usize> = (0..x.steps.len()).filter(|i| !x.steps[*i].closes && !ends.contains(i) && real(&&x.steps[*i])).collect();
-        part(self, ui, format!("Steps along the way ({})", along.len()), &along);
 
         let subs: Vec<usize> = (0..q.quests.len()).filter(|i| q.quests[*i].parent == x.id && !q.quests[*i].title.is_empty()).collect();
         if !subs.is_empty() {
@@ -1521,12 +1609,16 @@ impl App {
         Self::id_line(ui, id);
     }
 
-    fn outcome(&mut self, ui: &mut Ui, q: &Quests, o: &Outcome) {
-        if !o.reply.is_empty() {
-            ui.label(RichText::new(&o.reply).color(DIM));
+    /// What an answer leads to. `number` gives the shown number of a part.
+    fn outcome(&mut self, ui: &mut Ui, q: &Quests, o: &Outcome, number: &dyn Fn(usize) -> Option<usize>) {
+        for (who, line) in &o.replies {
+            spoken(ui, who, line);
         }
         if !o.approval.is_empty() {
-            ui.horizontal_wrapped(|ui| approval(ui, o));
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Approval").size(12.5).color(DIM));
+                approval(ui, o);
+            });
         }
         for (a, b) in &o.steps {
             let x = &q.quests[*a];
@@ -1538,57 +1630,99 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 if x.title.is_empty() || x.id.starts_with("HIDDEN") {
                     ui.label(RichText::new("Bonus XP").size(12.5).color(GOLD));
-                } else if ui.link(RichText::new(&x.title).size(12.5)).clicked() {
-                    self.visit(Tab::Quests, |o| (o.view, o.quest) = (View::Quests, Some(x.id.clone())));
+                } else {
+                    ui.label(RichText::new(if s.closes { "Ends quest" } else { "Quest" }).size(12.5).color(DIM));
+                    if ui.link(RichText::new(&x.title).size(12.5)).clicked() {
+                        self.visit(Tab::Quests, |o| (o.view, o.quest) = (View::Quests, Some(x.id.clone())));
+                    }
                 }
                 ui.label(RichText::new(text).size(12.5));
             });
         }
+        match o.next {
+            Some(n) => {
+                if let Some(n) = number(n) {
+                    ui.label(RichText::new(format!("Goes on to part {n}")).size(12.5).color(DIM));
+                }
+            }
+            None => {
+                ui.label(RichText::new("The conversation ends here").size(12.5).color(DIM));
+            }
+        }
     }
 
     fn talk_page(&mut self, ui: &mut Ui, q: &Quests) {
-        let Some(t) = q.talks.get(self.open.talk) else { return };
+        let n = self.open.talk;
+        let Some(t) = q.talks.get(n) else { return };
         ui.add_space(8.0);
         ui.label(RichText::new(&t.title).size(24.0).strong());
-        ui.label(RichText::new([t.about.as_str(), t.act].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")).color(DIM));
-        ui.label(RichText::new("Only the choices that change approval or a quest. A choice can have several replies depending on what you did before, so not everything listed under one always happens").size(12.5).color(DIM));
-        let mut i = 0;
-        while i < t.choices.len() {
-            // answers to the same line go together
-            let mut j = i + 1;
-            while j < t.choices.len() && t.choices[j].after == t.choices[i].after {
-                j += 1;
+        ui.horizontal(|ui| {
+            if !t.act.is_empty() {
+                ui.label(RichText::new(t.act).color(DIM));
             }
-            let group = &t.choices[i..j];
-            let top = group.iter().map(|c| c.good.liked()).max().unwrap_or(0);
-            ui.add_space(12.0);
-            if !group[0].after.is_empty() {
-                ui.label(RichText::new(&group[0].after).color(GOLD));
+            self.talk_place(ui, q, n);
+        });
+        ui.checkbox(&mut self.every_answer, "Show every answer, also the ones that change nothing");
+
+        let matters = |p: &quests::Part| t.choices[p.first..p.first + p.len].iter().any(|c| c.good.matters() || c.bad.matters());
+        let shown: Vec<usize> = (0..t.parts.len()).filter(|p| t.parts[*p].len > 0 && (self.every_answer || matters(&t.parts[*p]))).collect();
+        let number = |p: usize| shown.iter().position(|x| *x == p).map(|x| x + 1);
+        for p in &shown {
+            let part = &t.parts[*p];
+            let all = &t.choices[part.first..part.first + part.len];
+            let top = all.iter().map(|c| c.good.liked()).max().unwrap_or(0);
+            ui.add_space(14.0);
+            ui.separator();
+            ui.label(RichText::new(format!("Part {}", number(*p).unwrap_or(0))).strong().size(15.0).color(GOLD));
+            if !part.from.is_empty() {
+                let way: Vec<String> = part.from.iter().rev().take(3).rev().map(|f| format!("\"{}\"", short(f, 70))).collect();
+                let more = if part.from.len() > 3 { "... then " } else { "" };
+                ui.label(RichText::new(format!("You get here by saying {more}{}", way.join(", then "))).size(12.5).color(DIM));
             }
-            for (n, c) in group.iter().enumerate() {
-                ui.indent(("choice", i + n), |ui| {
-                    ui.add_space(3.0);
+            for (who, line) in &part.scene {
+                spoken(ui, who, line);
+            }
+            ui.add_space(4.0);
+            for (i, c) in all.iter().enumerate() {
+                let big = c.good.matters() || c.bad.matters();
+                if !big && !self.every_answer {
+                    continue;
+                }
+                ui.indent(("choice", part.first + i), |ui| {
+                    ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(&c.say).strong());
+                        ui.label(RichText::new("You:").strong().color(Color32::from_rgb(140, 190, 240)));
+                        ui.label(RichText::new(&c.say).strong().color(Color32::WHITE));
                         if let Some(r) = &c.roll {
                             ui.label(RichText::new(check(r)).size(12.5).color(GOLD));
                         }
                         if !c.only.is_empty() {
                             ui.label(RichText::new(format!("only for {}", c.only.join(", "))).size(12.5).color(DIM));
                         }
-                        if group.len() > 1 && top > 0 && c.good.liked() == top {
+                        if all.len() > 1 && top > 0 && c.good.liked() == top {
                             ui.label(RichText::new("most approval").size(12.5).color(GOOD));
                         }
                     });
-                    self.outcome(ui, q, &c.good);
-                    if c.roll.is_some() && c.bad != c.good {
-                        ui.label(RichText::new("If the roll fails").size(12.5).color(BAD));
-                        self.outcome(ui, q, &c.bad);
+                    if !c.needs.is_empty() {
+                        ui.label(RichText::new(format!("Only shows up if: {}", c.needs.join("; "))).size(12.5).color(DIM));
+                    }
+                    if c.roll.is_some() {
+                        ui.label(RichText::new("If you pass").size(12.5).color(GOOD));
+                        ui.indent("pass", |ui| self.outcome(ui, q, &c.good, &number));
+                        ui.label(RichText::new("If you fail").size(12.5).color(BAD));
+                        ui.indent("fail", |ui| self.outcome(ui, q, &c.bad, &number));
+                    } else {
+                        self.outcome(ui, q, &c.good, &number);
                     }
                 });
             }
-            i = j;
+            let hidden = all.iter().filter(|c| !c.good.matters() && !c.bad.matters()).count();
+            if hidden > 0 && !self.every_answer {
+                ui.label(RichText::new(format!("{hidden} other {} nothing", if hidden == 1 { "answer changes" } else { "answers change" })).size(12.5).color(DIM));
+            }
         }
+        ui.add_space(12.0);
+        ui.label(RichText::new("Replies can differ with your race, class and what you did before. This shows the usual ones").size(12.5).color(DIM));
         Self::id_line(ui, &t.id);
     }
 

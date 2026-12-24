@@ -173,6 +173,8 @@ struct App {
     map: Option<mapview::MapView>,
     /// quest endings open by themselves
     spoilers: bool,
+    /// conversations also show answers that change nothing
+    every_answer: bool,
 }
 
 impl App {
@@ -226,6 +228,7 @@ impl App {
             attack: Attack { ability: 3, proficiency: 2, hit: 0, damage: 0, ac: 15, crit: 20, edge: Edge::None, attacks: 1, both_hands: false },
             ranks: None,
             map: None,
+            every_answer: false,
             spoilers: cc.storage.and_then(|s| s.get_string("spoilers")).is_some_and(|s| s == "1"),
         };
         if !app.path.is_empty() {

@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use crate::advice;
 use crate::db::{Common, MODULES};
 use crate::pak::Paks;
-use crate::places::{Drops, Tables, guids, stem};
+use crate::places::{Drops, Person, Tables, guids, stem};
 use crate::text;
 use crate::tree::{self, Node};
 
@@ -24,6 +24,10 @@ pub struct Step {
     pub missed: bool,
     /// script flags that set it, for steps no conversation leads to
     pub causes: Vec<String>,
+    /// what the game tells you to do once you're here
+    pub goal: String,
+    /// the journal's own order
+    pub order: i32,
 }
 
 pub struct Quest {
@@ -38,16 +42,33 @@ pub struct Quest {
 
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Outcome {
-    /// what's said next
-    pub reply: String,
+    /// what's said next: (who, line)
+    pub replies: Vec<(String, String)>,
     pub approval: Vec<(String, i32)>,
     /// (quest, step)
     pub steps: Vec<(usize, usize)>,
+    /// the part of the conversation it goes on to
+    pub next: Option<usize>,
 }
 
 impl Outcome {
-    fn matters(&self) -> bool {
+    pub fn matters(&self) -> bool {
         !self.approval.is_empty() || !self.steps.is_empty()
+    }
+    fn merge(&mut self, o: Outcome) {
+        if self.replies.is_empty() {
+            (self.replies, self.next) = (o.replies, o.next);
+        }
+        for a in o.approval {
+            if !self.approval.iter().any(|x| x.0 == a.0) {
+                self.approval.push(a);
+            }
+        }
+        for s in o.steps {
+            if !self.steps.contains(&s) {
+                self.steps.push(s);
+            }
+        }
     }
     pub fn liked(&self) -> i32 {
         self.approval.iter().map(|a| a.1).sum()
@@ -55,11 +76,11 @@ impl Outcome {
 }
 
 pub struct Choice {
-    /// the line this answers
-    pub after: String,
     pub say: String,
     /// classes, races and so on that get this option
     pub only: Vec<String>,
+    /// what has to have happened for it to show up
+    pub needs: Vec<String>,
     /// ("Persuasion", 15)
     pub roll: Option<(String, Option<i32>)>,
     pub good: Outcome,
@@ -73,7 +94,30 @@ pub struct Talk {
     /// tells conversations with the same people apart
     pub about: String,
     pub act: &'static str,
+    pub place: Option<Person>,
+    pub parts: Vec<Part>,
     pub choices: Vec<Choice>,
+}
+
+/// A point where the player gets to answer.
+pub struct Part {
+    /// what was just said: (who, line)
+    pub scene: Vec<(String, String)>,
+    /// the answers that lead here from the start
+    pub from: Vec<String>,
+    /// its choices
+    pub first: usize,
+    pub len: usize,
+}
+
+impl Talk {
+    pub fn part_of(&self, choice: usize) -> usize {
+        self.parts.iter().position(|p| choice >= p.first && choice < p.first + p.len).unwrap_or(0)
+    }
+    /// The first thing anyone says, to tell conversations apart.
+    pub fn opening(&self) -> &str {
+        self.parts.iter().flat_map(|p| &p.scene).map(|l| l.1.as_str()).find(|l| l.len() > 8).unwrap_or("")
+    }
 }
 
 /// Something optional the game quietly gives XP for.
@@ -170,7 +214,7 @@ pub fn region(id: &str) -> (&'static str, &'static str) {
 struct Known<'a> {
     c: &'a Common,
     /// guid -> shown name
-    names: &'a HashMap<String, String>,
+    names: &'a HashMap<String, Person>,
     companions: HashSet<String>,
     tags: HashMap<String, String>,
     /// approval reaction -> who and how much
@@ -178,9 +222,45 @@ struct Known<'a> {
     classes: HashMap<String, i32>,
     /// flag -> quest steps
     flags: HashMap<String, Vec<(usize, usize)>>,
+    /// links that hold only together with other things the script checks
+    weak: HashSet<(String, (usize, usize))>,
+    closers: HashSet<(usize, usize)>,
+    /// flag -> what it means, in the developers' words
+    means: HashMap<String, String>,
 }
 
-pub fn load(paks: &Paks, c: &Common, known_items: &HashSet<String>, tables: &Tables, names: &HashMap<String, String>) -> Quests {
+/// Speakers who aren't placed in a level, so the level files have no name for them.
+const SPEAKERS: [(&str, &str); 27] = [
+    ("e0d1ff71-04a8-4340-ae64-9684d846eb83", "You"),
+    ("6fe77279-1bba-5cc0-a5e0-34beabd2501d", "Dream visitor"),
+    ("a9edc89f-398b-a703-1a90-7330adb60ed9", "The Emperor"),
+    ("8f730d40-11a5-4e4e-923a-d98c6e61c70a", "Auntie Ethel"),
+    ("c6ef4eea-fd50-2b8a-41c8-0fdbad366d67", "Auntie Ethel"),
+    ("a2b4996a-7656-0eaf-5d49-ce1f3d29b522", "Auntie Ethel"),
+    ("75966ae9-70e5-8aa0-369f-0dbc649931e0", "Hag in disguise"),
+    ("1115cbc2-e531-3170-876f-e49ab8a9caa3", "Hope"),
+    ("81161d0d-06b4-4cfa-db65-95f8a34c31fd", "Quasit"),
+    ("ce058cbb-ead6-b5dc-bf15-f404258cd9b9", "Gale's image"),
+    ("982b6ecc-c31a-b7fd-eb19-7f3c25bdb1fe", "Orin"),
+    ("6d1d4f24-4015-c9df-2a56-e414ad722d3a", "Journalist"),
+    ("622c22a5-6360-063a-ab6f-b2da14ae96fa", "Flaming Fist"),
+    ("c1f5ed8a-7e86-c90a-d294-de0f06138e0b", "Smith"),
+    ("4bab8c98-ebde-45cf-9709-5da620fb7fe1", "Talking skull"),
+    ("577c1fbe-d641-461a-b00e-784d5d24d27f", "Talking skull"),
+    ("1867db0b-748c-94ae-c4f0-69cfd306c180", "Haarlep"),
+    ("86df429e-511e-3ec1-0699-1fec5d93caa7", "Steel Watcher"),
+    ("592bcace-4efa-61c2-d6b1-5bc81d0cfe04", "Rats"),
+    ("ba7fff96-2087-e1d6-c7bd-d3cecca53f60", "Spirit of the amulet"),
+    ("a166ba9b-b29c-4de8-1631-ad7e55fdc1dd", "Netherbrain"),
+    ("f9602ed0-8ef3-cd2b-c092-91323ecbde9c", "The Absolute"),
+    ("7b0d83fb-8cda-4b55-b1b7-fa5073ae5c89", "Magic mirror"),
+    ("419b560c-143e-e6d2-ef04-48a516daf7d9", "Sovereign Spaw"),
+    ("7539b969-dccb-45d7-1f34-bee8202dc799", "Lae'zel"),
+    ("9b3f799a-da74-f76c-3cea-fd285be50454", "Dolly Thrice"),
+    ("fe5d80ce-e06e-e5ae-8c81-fa926c2626d7", "Dribbles the Clown"),
+];
+
+pub fn load(paks: &Paks, c: &Common, known_items: &HashSet<String>, tables: &Tables, names: &HashMap<String, Person>) -> Quests {
     let mut out = Quests::default();
     let mut warnings = vec![];
     let mut nodes = |name: &str| -> Vec<Node> {
@@ -211,6 +291,12 @@ pub fn load(paks: &Paks, c: &Common, known_items: &HashSet<String>, tables: &Tab
     let say = |h: &str| Some(c.say(h, "")).filter(|t| !t.contains("%%%")).unwrap_or_default();
     for f in files("Story/Journal/questcategory", "Mods") {
         groups.extend(nodes(&f).iter().filter(|n| n.id == "QuestCategory").map(|n| (n.get("CategoryID").to_string(), say(n.get("Description")))));
+    }
+    let mut goals: HashMap<String, (String, i32)> = HashMap::new();
+    for f in files("Story/Journal/objective_prototypes", "Mods") {
+        for n in nodes(&f).iter().filter(|n| n.id == "Objective") {
+            goals.insert(n.get("ObjectiveID").to_string(), (say(n.get("Description")), n.get("Priority").parse().unwrap_or(0)));
+        }
     }
     for f in files("Story/Journal/quest_prototypes", "Mods") {
         let all = nodes(&f);
@@ -251,6 +337,8 @@ pub fn load(paks: &Paks, c: &Common, known_items: &HashSet<String>, tables: &Tab
                         closes: mode & 2 != 0,
                         missed: missed && !paid,
                         causes: vec![],
+                        goal: goals.get(n.get("Objective")).map(|g| g.0.clone()).unwrap_or_default(),
+                        order: goals.get(n.get("Objective")).map_or(i32::MAX, |g| g.1),
                         id,
                     });
                 }
@@ -272,6 +360,8 @@ pub fn load(paks: &Paks, c: &Common, known_items: &HashSet<String>, tables: &Tab
 
     // scripts: flags that move the journal along
     let mut sources: Vec<(&str, String)> = vec![];
+    let mut weak: HashSet<(String, (usize, usize))> = HashSet::new();
+    let mut caused: Vec<((usize, usize), String, String)> = vec![]; // step, flag, its name
     let mut chained: Vec<((usize, usize), (usize, usize))> = vec![];
     for f in MODULES.iter().flat_map(|m| paks.list(&format!("Mods/{m}/Story/RawFiles/Goals/"), ".txt")) {
         let Ok(src) = paks.text(f) else { continue };
@@ -295,11 +385,11 @@ pub fn load(paks: &Paks, c: &Common, known_items: &HashSet<String>, tables: &Tab
                     for (g, name, now) in &rule {
                         if *now || rule.len() == 1 {
                             step_flags.entry(g.clone()).or_default().push(k);
+                            if !*now {
+                                weak.insert((g.clone(), k));
+                            }
                         }
-                        let causes = &mut out.quests[k.0].steps[k.1].causes;
-                        if !causes.contains(name) {
-                            causes.push(name.clone());
-                        }
+                        caused.push((k, g.clone(), name.clone()));
                     }
                 }
             }
@@ -311,7 +401,7 @@ pub fn load(paks: &Paks, c: &Common, known_items: &HashSet<String>, tables: &Tab
             if line.starts_with("DB_QuestDef_State(") || line.starts_with("DB_QuestDef_State_ConditionalFlag(") {
                 if let (Some(k), Some(g)) = (key(0, 1), guids(line).next()) {
                     step_flags.entry(g.to_string()).or_default().push(k);
-                    out.quests[k.0].steps[k.1].causes.push(flag_name(line, g));
+                    caused.push((k, g.to_string(), flag_name(line, g)));
                 }
             } else if line.starts_with("DB_QuestDef_Level") {
                 if let Some(k) = key(0, 1).filter(|k| out.quests[k.0].steps[k.1].closes) {
@@ -323,6 +413,18 @@ pub fn load(paks: &Paks, c: &Common, known_items: &HashSet<String>, tables: &Tab
             }
         }
     }
+    // the developers' description of each flag that matters
+    let flag_files: HashMap<String, String> = files("Flags/", "Public").into_iter().filter_map(|f| Some((f.rsplit('/').next()?.split('.').next()?.to_string(), f))).collect();
+    let mut means: HashMap<String, String> = HashMap::new();
+    for (k, g, name) in caused {
+        let text = means.entry(g.clone()).or_insert_with(|| flag_files.get(&g).and_then(|f| nodes(f).iter().find_map(|n| meaning(n.get("Name"), n.get("Description")))).unwrap_or_default());
+        let text = if text.is_empty() { name } else { text.clone() };
+        let causes = &mut out.quests[k.0].steps[k.1].causes;
+        if !text.is_empty() && !causes.contains(&text) {
+            causes.push(text);
+        }
+    }
+
     // which quests each script is about, by the flags and journal steps it touches
     let mut about: HashMap<&str, Vec<usize>> = HashMap::new();
     for (g, v) in &step_flags {
@@ -396,7 +498,7 @@ pub fn load(paks: &Paks, c: &Common, known_items: &HashSet<String>, tables: &Tab
     }
 
     // conversations. The ones between other people, or shouted in passing, have no choices
-    let known = Known { c, names, companions: who.values().cloned().collect(), tags, reactions, classes, flags: step_flags };
+    let mut known = Known { c, names, companions: who.values().cloned().collect(), tags, reactions, classes, flags: step_flags, weak, closers: out.quests.iter().enumerate().flat_map(|(q, x)| x.steps.iter().enumerate().filter(|(_, s)| s.closes).map(move |(i, _)| (q, i))).collect(), means };
     let mut talk_files: Vec<String> = files("Story/DialogsBinary/", "Mods")
         .into_iter()
         .filter(|f| {
@@ -408,6 +510,14 @@ pub fn load(paks: &Paks, c: &Common, known_items: &HashSet<String>, tables: &Tab
     let mut seen: HashMap<String, usize> = HashMap::new();
     for f in talk_files {
         let all = nodes(&f);
+        // conditions on choices are flags too
+        for n in all.iter().filter(|n| n.id == "flag") {
+            let g = n.get("UUID");
+            if !known.means.contains_key(g) && n.parent.and_then(|p| all[p].parent).is_some_and(|p| all[p].id == "checkflags") {
+                let text = flag_files.get(g).and_then(|f| nodes(f).iter().find_map(|n| meaning(n.get("Name"), n.get("Description")))).unwrap_or_default();
+                known.means.insert(g.to_string(), text);
+            }
+        }
         let Some(t) = talk(&f, &all, &known) else { continue };
         // a later module's version of a conversation replaces the earlier one
         match seen.get(&t.id) {
@@ -487,6 +597,14 @@ fn flag_name(line: &str, guid: &str) -> String {
     text::words(&parts.join("_"))
 }
 
+/// A flag's description when somebody wrote a real one.
+fn meaning(name: &str, text: &str) -> Option<String> {
+    let t = text.trim().trim_end_matches('.');
+    let real = t.len() > 12 && t.contains(' ') && !t.contains(name) && !t.to_lowercase().ends_with("description") && !["ADs", "AD ", "dialog", "Debug", "debug", "cinematic", "VO", "block"].iter().any(|k| t.contains(k));
+    let mut c = t.chars();
+    real.then(|| c.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str()))
+}
+
 /// Tags worth showing: classes, races, backgrounds, origins.
 fn tag_name(t: &str) -> Option<String> {
     let skip = ["AVATAR", "PLAYABLE", "HUMANOID", "FEMALE", "MALE", "GENDER", "BODYTYPE", "REALLY", "AI_", "HAG_", "ORI_", "CAN_", "NON", "HENCHMAN", "SHORT"];
@@ -514,6 +632,12 @@ struct Line {
     approval: String,
     sets: Vec<String>,
     tags: Vec<String>,
+    /// flags that have to be on
+    needs: Vec<String>,
+    /// index into the speakers
+    who: i32,
+    /// only said if that companion is around
+    aside: bool,
 }
 
 fn talk(file: &str, nodes: &[Node], k: &Known) -> Option<Talk> {
@@ -521,6 +645,8 @@ fn talk(file: &str, nodes: &[Node], k: &Known) -> Option<Talk> {
     let mut order: Vec<String> = vec![];
     let mut owner: Vec<Option<usize>> = vec![None; nodes.len()];
     let mut speakers: Vec<String> = vec![];
+    let mut voices: HashMap<i32, String> = HashMap::new();
+    let mut place = None;
     for (i, n) in nodes.iter().enumerate() {
         if n.id == "node" {
             owner[i] = Some(order.len());
@@ -538,6 +664,8 @@ fn talk(file: &str, nodes: &[Node], k: &Known) -> Option<Talk> {
                     dc: g("DifficultyClassID"),
                     success: yes("Success"),
                     approval: g("ApprovalRatingID"),
+                    who: n.get("speaker").parse().unwrap_or(-1),
+                    aside: yes("optional"),
                     ..Default::default()
                 },
             );
@@ -545,8 +673,19 @@ fn talk(file: &str, nodes: &[Node], k: &Known) -> Option<Talk> {
         }
         owner[i] = n.parent.and_then(|p| owner.get(p).copied().flatten());
         if n.id == "speaker" {
-            if let Some(name) = n.get("list").split(';').find_map(|g| k.names.get(g.trim())).filter(|s| !s.is_empty() && !speakers.contains(s)) {
-                speakers.push(name.clone());
+            for g in n.get("list").split(';').map(str::trim) {
+                let known = SPEAKERS.iter().find(|x| x.0 == g).map(|x| x.1.to_string());
+                let Some(name) = known.or_else(|| k.names.get(g).map(|p| p.name.clone())).filter(|s| !s.is_empty()) else { continue };
+                if let Ok(i) = n.get("index").parse() {
+                    voices.insert(i, name.clone());
+                }
+                if place.is_none() && !k.companions.contains(&name) {
+                    place = k.names.get(g).filter(|p| !p.area.is_empty()).cloned();
+                }
+                if name != "You" && !speakers.contains(&name) {
+                    speakers.push(name);
+                }
+                break;
             }
             continue;
         }
@@ -567,6 +706,7 @@ fn talk(file: &str, nodes: &[Node], k: &Known) -> Option<Talk> {
                 match (set.id.as_str(), group.get("type")) {
                     ("setflags", "Global" | "Object" | "Quest") if on => l.sets.push(n.get("UUID").to_string()),
                     ("checkflags", "Tag") if on => l.tags.push(n.get("UUID").to_string()),
+                    ("checkflags", "Global" | "Object" | "Quest") if on => l.needs.push(n.get("UUID").to_string()),
                     _ => {}
                 }
             }
@@ -575,53 +715,99 @@ fn talk(file: &str, nodes: &[Node], k: &Known) -> Option<Talk> {
     }
 
     let id = file.rsplit('/').next()?.trim_end_matches(".lsf").to_string();
-    let asks = |l: &Line| l.kind == "TagQuestion";
-    // the NPC line before each choice
-    let mut after: HashMap<&str, &str> = HashMap::new();
-    for u in &order {
-        let l = &lines[u];
-        if matches!(l.kind.as_str(), "TagAnswer" | "TagGreeting" | "TagCinematic") && !l.text.is_empty() {
-            for c in &l.children {
-                after.entry(c).or_insert(&l.text);
+    let t = Tree { lines: &lines, voices: &voices };
+
+    // walk the conversation from the start, keeping how each point was reached
+    let mut trail: Vec<(&str, Option<usize>)> = order.iter().filter(|u| lines[*u].root).map(|u| (u.as_str(), None)).collect();
+    let mut seen: HashSet<&str> = trail.iter().map(|t| t.0).collect();
+    let mut hubs: Vec<(usize, Vec<&str>)> = vec![]; // trail index, what can be answered
+    let mut hub_of: HashMap<&str, usize> = HashMap::new();
+    let mut at = 0;
+    while at < trail.len() && at < 5000 {
+        let id = trail[at].0;
+        let asks = t.asks(id);
+        if !asks.is_empty() {
+            let n = hubs.iter().position(|h| h.1 == asks).unwrap_or_else(|| {
+                hubs.push((at, asks.clone()));
+                hubs.len() - 1
+            });
+            hub_of.insert(id, n);
+        }
+        for c in &lines[id].children {
+            if let Some(c) = t.real(c).filter(|c| seen.insert(c)) {
+                trail.push((c, Some(at)));
             }
         }
+        at += 1;
     }
-    let mut choices = vec![];
-    for u in &order {
-        let l = &lines[u];
-        if !asks(l) && l.kind != "ActiveRoll" {
-            continue;
-        }
-        let mut good = Outcome::default();
-        let mut bad = Outcome::default();
-        let rolls = l.kind == "ActiveRoll";
-        if rolls {
-            take(l, k, &mut good);
-            take(l, k, &mut bad);
-            for c in &l.children {
-                let Some(r) = end_of(&lines, c) else { continue };
-                let to = if r.success { &mut good } else { &mut bad };
-                walk(&lines, r, k, to);
+
+    let mut parts = vec![];
+    let mut choices: Vec<Choice> = vec![];
+    for (at, asks) in &hubs {
+        let (mut scene, mut from) = (vec![], vec![]);
+        let mut p = Some(*at);
+        while let Some(i) = p {
+            let l = t.shown(trail[i].0);
+            if t.is_question(trail[i].0) {
+                if !l.text.is_empty() {
+                    from.push(l.text.clone());
+                }
+            } else if from.is_empty() && !l.text.is_empty() && !l.aside && scene.len() < 4 {
+                scene.push((t.voice(l), l.text.clone()));
             }
-        } else {
-            walk(&lines, l, k, &mut good);
+            p = trail[i].1;
         }
-        if !good.matters() && !bad.matters() {
-            continue;
+        scene.reverse();
+        from.reverse();
+        let first = choices.len();
+        // an answer can hold copies of itself for different situations
+        let own = t.shown(trail[*at].0);
+        let copies = t.is_question(trail[*at].0) && asks.iter().all(|u| t.shown(u).text == own.text);
+        for u in asks {
+            let l = t.shown(u);
+            if l.text.is_empty() || copies {
+                continue;
+            }
+            let mut good = Outcome::default();
+            let mut bad = Outcome::default();
+            let rolls = l.kind == "ActiveRoll";
+            if rolls {
+                take(l, k, &mut good);
+                take(l, k, &mut bad);
+                for c in lines[*u].children.iter().chain(&l.children) {
+                    let Some(id) = t.real(c) else { continue };
+                    let to = if lines[id].success { &mut good } else { &mut bad };
+                    if to.replies.is_empty() && to.next.is_none() {
+                        t.follow(id, &hub_of, to);
+                    }
+                    walk(&lines, &lines[id], k, to);
+                }
+            } else {
+                t.follow(u, &hub_of, &mut good);
+                walk(&lines, l, k, &mut good);
+            }
+            settle(&mut good, k);
+            settle(&mut bad, k);
+            let mut needs: Vec<String> = l.needs.iter().filter_map(|f| k.means.get(f)).filter(|m| !m.is_empty()).cloned().collect();
+            needs.truncate(2);
+            let only: Vec<String> = l.tags.iter().filter_map(|t| tag_name(k.tags.get(t)?)).collect();
+            if let Some(same) = choices[first..].iter_mut().find(|c| c.say == l.text && c.only == only && c.roll.is_some() == rolls) {
+                same.good.merge(good);
+                same.bad.merge(bad);
+                continue;
+            }
+            choices.push(Choice {
+                say: l.text.clone(),
+                only,
+                needs,
+                roll: rolls.then(|| (if l.skill.is_empty() { "Roll".to_string() } else { l.skill.clone() }, k.classes.get(&l.dc).copied())),
+                good,
+                bad,
+            });
         }
-        if l.text.is_empty() {
-            continue;
-        }
-        choices.push(Choice {
-            after: after.get(u.as_str()).unwrap_or(&"").to_string(),
-            say: l.text.clone(),
-            only: l.tags.iter().filter_map(|t| tag_name(k.tags.get(t)?)).collect(),
-            roll: rolls.then(|| (if l.skill.is_empty() { "Roll".to_string() } else { l.skill.clone() }, k.classes.get(&l.dc).copied())),
-            good,
-            bad,
-        });
+        parts.push(Part { scene, from, first, len: choices.len() - first });
     }
-    if choices.is_empty() {
+    if !choices.iter().any(|c| c.good.matters() || c.bad.matters()) {
         return None;
     }
     // companions are listed whenever they could chip in
@@ -636,7 +822,8 @@ fn talk(file: &str, nodes: &[Node], k: &Known) -> Option<Talk> {
         }),
         a => a,
     };
-    Some(Talk { id, title, about, act, choices })
+    let place = place.or_else(|| Some(region(&id).0).filter(|a| !a.is_empty()).map(|a| Person { area: a.to_string(), ..Default::default() }));
+    Some(Talk { id, title, about, act, place, parts, choices })
 }
 
 /// "I'm [GEN_PlayerName_c11e...]." -> "I'm (your name)."
@@ -671,16 +858,75 @@ fn take(l: &Line, k: &Known, out: &mut Outcome) {
     }
 }
 
-/// Follows jumps to the node that counts.
-fn end_of<'a>(lines: &'a HashMap<String, Line>, id: &str) -> Option<&'a Line> {
-    let mut l = lines.get(id)?;
-    for _ in 0..8 {
-        if l.kind != "Jump" {
-            break;
+struct Tree<'a> {
+    lines: &'a HashMap<String, Line>,
+    voices: &'a HashMap<i32, String>,
+}
+
+impl<'a> Tree<'a> {
+    /// Follows jumps to the node that counts.
+    fn real(&self, id: &str) -> Option<&'a str> {
+        let (mut key, mut l) = self.lines.get_key_value(id)?;
+        for _ in 0..8 {
+            if l.kind != "Jump" {
+                break;
+            }
+            (key, l) = self.lines.get_key_value(&l.jump)?;
         }
-        l = lines.get(&l.jump)?;
+        Some(key)
     }
-    Some(l)
+    /// An Alias repeats another node's line.
+    fn shown(&self, id: &str) -> &'a Line {
+        let l = &self.lines[id];
+        if l.kind == "Alias" { self.lines.get(&l.source).unwrap_or(l) } else { l }
+    }
+    fn is_question(&self, id: &str) -> bool {
+        matches!(self.shown(id).kind.as_str(), "TagQuestion" | "ActiveRoll")
+    }
+    /// The answers open to the player after a line.
+    fn asks(&self, id: &str) -> Vec<&'a str> {
+        let mut v: Vec<&str> = vec![];
+        for c in &self.lines[id].children {
+            if let Some(c) = self.real(c).filter(|c| self.is_question(c) && !v.contains(c)) {
+                v.push(c);
+            }
+        }
+        v
+    }
+    fn voice(&self, l: &Line) -> String {
+        match l.who {
+            -666 => "Narrator".into(),
+            w => self.voices.get(&w).cloned().unwrap_or_default(),
+        }
+    }
+    /// The lines right after a choice, and where the player answers next.
+    fn follow(&self, from: &str, hubs: &HashMap<&str, usize>, out: &mut Outcome) {
+        let Some((mut id, _)) = self.lines.get_key_value(from) else { return };
+        for step in 0..14 {
+            let l = self.shown(id);
+            if step > 0 && !l.text.is_empty() && !l.aside && out.replies.len() < 3 {
+                out.replies.push((self.voice(l), l.text.clone()));
+            }
+            if let Some(h) = hubs.get(id.as_str()) {
+                out.next = Some(*h);
+                return;
+            }
+            let next: Vec<&str> = self.lines[id].children.iter().filter_map(|c| self.real(c)).filter(|c| !self.is_question(c)).collect();
+            // branches depend on what happened before. The last one is the usual case
+            let Some(n) = next.iter().rev().find(|c| !self.shown(c).aside).or(next.last()) else { return };
+            id = self.lines.get_key_value(*n).unwrap().0;
+        }
+    }
+}
+
+/// When one answer seems to end a quest in several ways at once, the script is
+/// choosing by something else, so only what it certainly does is kept.
+fn settle(o: &mut Outcome, k: &Known) {
+    let ends: Vec<(usize, usize)> = o.steps.iter().filter(|s| k.closers.contains(s)).copied().collect();
+    o.steps.retain(|s| {
+        let rivals = ends.iter().filter(|e| e.0 == s.0).count();
+        !(rivals > 1 && k.closers.contains(s) && k.weak.iter().any(|w| w.1 == *s))
+    });
 }
 
 /// Everything that follows from a line until the player gets to choose again.
@@ -706,9 +952,6 @@ fn walk(lines: &HashMap<String, Line>, from: &Line, k: &Known, out: &mut Outcome
                 }
             }
             continue;
-        }
-        if out.reply.is_empty() && !shown.text.is_empty() {
-            out.reply = shown.text.clone();
         }
         take(l, k, out);
         todo.extend(l.children.iter().rev().map(String::as_str));
@@ -760,6 +1003,19 @@ mod tests {
         assert!(show("MAG_WYR_Orin_Bhaalist_Dagger").iter().any(|p| p.1 == "Orin the Red" || p.1 == "Orin"));
         assert!(show("MAG_WYR_Orin_Bhaalist_Dagger").iter().all(|p| p.2.is_none()));
         assert!(show("MAG_PHB_Ring_Of_Protection").iter().any(|p| p.4 == "DEN_IdolTheft"));
+        let hag = q.talks.iter().find(|t| t.id == "HAG_HagLair_HagBegsForMercy").unwrap();
+        assert!(hag.title.starts_with("Auntie Ethel"));
+        let both = hag.choices.iter().find(|c| c.say.starts_with("If you want to live, hand over")).unwrap();
+        assert!(both.roll.as_ref().unwrap().1 == Some(20) && !both.good.replies.is_empty() && both.good.steps.len() == 2, "{:?}", both.good);
+        for t in &q.talks {
+            for p in &t.parts {
+                let mut said: Vec<_> = t.choices[p.first..p.first + p.len].iter().map(|c| (&c.say, &c.only, c.roll.is_some())).collect();
+                let n = said.len();
+                said.sort();
+                said.dedup();
+                assert_eq!(n, said.len(), "{} repeats an answer", t.id);
+            }
+        }
         for a in q.areas() {
             println!("area {a:?}");
         }
@@ -775,8 +1031,8 @@ mod tests {
             }
         }
         for want in std::env::var("BG3_TALK").unwrap_or_default().split(',').filter(|w| !w.is_empty()) {
-            for t in q.talks.iter().filter(|t| t.id.contains(want)) {
-                println!("## {} | {} | {}", t.id, t.title, t.act);
+            for (n, t) in q.talks.iter().enumerate().filter(|(_, t)| t.id.contains(want)) {
+                println!("## #{n} {} | {} | {}", t.id, t.title, t.act);
                 for c in &t.choices {
                     let st = |o: &Outcome| o.steps.iter().map(|s| format!("{}/{}", q.quests[s.0].id, q.quests[s.0].steps[s.1].id)).collect::<Vec<_>>();
                     println!("   > {} {:?} {:?} => {:?} {:?} || {:?} {:?}", c.say, c.only, c.roll, c.good.approval, st(&c.good), c.bad.approval, st(&c.bad));

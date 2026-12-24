@@ -21,8 +21,8 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust). built w
 - **classes:** what all 12 classes and their subclasses get, level by level. feats too
 - **enemies:** hp on every difficulty, resistances, immunities, features
 - **maps:** the game's own maps and pins, w/ waypoints, quest markers, traders, magic items and people. drag, zoom, click a pin to see what's there. locations on item and quest pages open the map at that spot
-- **quests:** every ending w/ its xp and rewards, and which line gets u there. what to aim for in most act 1 quests, w/ the reason. endings stay hidden till u click
-- **conversations:** every choice that changes approval or a quest, who likes it and by how much, and the roll it needs
+- **quests:** every ending w/ its xp and rewards, and which line gets u there. what to aim for in most act 1 quests, w/ the reason. step by step w/ who to talk to, where, and what to answer. endings stay hidden till u click
+- **conversations:** read them in order, w/ who says what, every answer, what it changes, who likes it and by how much, and what happens if u pass or fail the roll
 - **easy to miss:** things on a timer, and the bonus xp stuff the journal never tells u about
 - **builds:** a level 1 to 12 plan for all 10 companions. the app works out the damage itself from ur game files: best weapons u can get by each act, damage per turn vs any AC, and every class split compared
 - **honour mode** switch, and what it changes on each page

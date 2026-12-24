@@ -197,8 +197,18 @@ impl Drops {
 pub struct Rest {
     pub paks: Paks,
     pub tables: Tables,
-    /// character guid -> shown name
-    pub names: HashMap<String, String>,
+    /// by character guid
+    pub names: HashMap<String, Person>,
+}
+
+/// Someone placed in the world.
+#[derive(Clone, Default)]
+pub struct Person {
+    pub name: String,
+    /// "" for people who move with the story
+    pub area: String,
+    pub map: Option<u16>,
+    pub at: Option<(i32, i32)>,
 }
 
 impl Tables {
@@ -965,7 +975,14 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
     let mut keep = used.iter();
     out.maps.retain(|_| *keep.next().unwrap());
     out.warnings = w.warnings;
-    let names = everyone.into_iter().map(|(g, p)| (g, p.0)).collect();
+    let names = everyone
+        .into_iter()
+        .map(|(g, (name, i))| {
+            let p = &out.places[i as usize];
+            let there = !p.roams;
+            (g, Person { name, area: if there { p.area.clone() } else { String::new() }, map: p.map.filter(|_| there), at: p.at.filter(|_| there) })
+        })
+        .collect();
     Ok((out, Rest { paks, tables, names }))
 }
 
