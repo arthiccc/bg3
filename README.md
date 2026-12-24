@@ -10,21 +10,25 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust). built w
 
 ![item page](docs/items.png)
 
-- **items:** real stats, effects and the spells they give. filter by type + rarity, sort by damage or AC
+- **items:** real stats, effects and the spells they give. filter by type, rarity + act, sort by damage or AC
+- **where to get it:** the act, area and map coordinates, who sells, carries or wears it, which chest it's in, quest rewards, crafting, and the odds for random loot
 - **hit chance + damage** for any weapon vs any AC, w/ advantage, crit range and ur own bonuses
 - **spells:** damage, saves, range, upcasting, which classes learn it and at what level, which items give it
 - **classes:** what all 12 classes and their subclasses get, level by level. feats too
 - **enemies:** hp on every difficulty, resistances, immunities, features
 - **honour mode** switch, and what it changes on each page
 - **compare** up to 6 weapons or armour pieces side by side
-- search looks in effects too, typos are ok
+- search looks in effects, traders and areas too, typos are ok
 
 ![creature page](docs/creature.png)
 
+![where an item is](docs/where.png)
+
 ## not in it yet
 
-- where items are found
-- names of some bosses. they're set in the level files, so those show up under their internal name
+- some items have no source in the files. those are given in a conversation or never used, and the page says so
+- quest rewards show the quest's internal name, not its journal title
+- some creatures only have an internal name
 - an enemy's final AC. it shows the value in the files, before dex and gear
 - languages other than english
 

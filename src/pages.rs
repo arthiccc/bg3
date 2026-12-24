@@ -4,6 +4,7 @@ use eframe::egui::{self, Color32, RichText, Ui, vec2};
 
 use crate::calc::{self, Edge};
 use crate::db::{Class, Creature, Db, Item, Level, Rarity, Rules, Spell};
+use crate::places::{Find, How, Place, Places};
 use crate::{App, DIM, GOLD, GOOD, Kind, Sort, Tab, search, text};
 
 const ICON: f32 = 28.0;
@@ -94,7 +95,7 @@ impl App {
 
     fn filters(&mut self, ui: &mut Ui, db: &Db, r: &Rules) {
         ui.add_space(6.0);
-        ui.add(egui::TextEdit::singleline(&mut self.f.query).hint_text("Search names and effects").desired_width(f32::INFINITY));
+        ui.add(egui::TextEdit::singleline(&mut self.f.query).hint_text(if self.f.tab == Tab::Items { "Search names, effects, traders, areas" } else { "Search names and effects" }).desired_width(f32::INFINITY));
         let combo = |ui: &mut Ui, id: &str, all: &str, value: &mut String, mut options: Vec<String>| {
             options.sort();
             options.dedup();
@@ -139,7 +140,13 @@ impl App {
                         }
                     }
                 });
-                ui.checkbox(&mut self.f.spare, "Show copies and test versions");
+                ui.horizontal(|ui| {
+                    if db.places.is_some() {
+                        let acts = ["Prologue", "Act 1", "Act 2", "Between act 2 and 3", "Act 3", "Finale"].map(String::from).to_vec();
+                        combo(ui, "act", "Any act", &mut self.f.act, acts);
+                    }
+                    ui.checkbox(&mut self.f.spare, "Copies and tests").on_hover_text("Also show copies that look the same, and the developers' test versions");
+                });
             }
             Tab::Spells => {
                 ui.horizontal(|ui| {
@@ -189,7 +196,8 @@ impl App {
                 .iter()
                 .enumerate()
                 .filter(|(_, i)| kind_of(i) == f.kind && (f.group.is_empty() || i.group == f.group) && f.rarity.is_none_or(|x| x == i.rarity) && (f.spare || !i.spare))
-                .filter_map(|(n, i)| Some((score(&i.name, &i.id, &|| format!("{}\n{}", i.boosts.join("\n"), effect(&i.passives)))?, n)))
+                .filter(|(_, i)| f.act.is_empty() || db.places.as_ref().is_some_and(|p| p.sure(&i.id).any(|x| x.act == f.act)))
+                .filter_map(|(n, i)| Some((score(&i.name, &i.id, &|| format!("{}\n{}\n{}", i.boosts.join("\n"), effect(&i.passives), db.places.as_ref().map_or(String::new(), |p| sources(p, &i.id))))?, n)))
                 .collect(),
             Tab::Spells => r
                 .spells
@@ -437,6 +445,7 @@ impl App {
             heading(ui, "Gives");
             self.spell_links(ui, db, r, &i.spells);
         }
+        self.where_to(ui, db, i);
         if i.weapon.is_some() {
             self.calculator(ui, i);
         }
@@ -446,6 +455,70 @@ impl App {
         }
         self.honour_box(ui, db, i.kind, &i.id);
         Self::id_line(ui, &i.id);
+    }
+
+    fn where_to(&mut self, ui: &mut Ui, db: &Db, i: &Item) {
+        heading(ui, "Where to get it");
+        let Some(p) = &db.places else {
+            if self.finding.is_some() {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(RichText::new("Reading the level files...").color(DIM));
+                });
+            } else {
+                ui.label(RichText::new("The level files couldn't be read").color(DIM));
+            }
+            return;
+        };
+        // some things are in thousands of places, so this isn't redone every frame
+        if self.found.as_ref().is_none_or(|f| f.0 != i.id) {
+            self.found = Some((i.id.clone(), p.of(&i.id, &i.category)));
+        }
+        let all = self.found.as_ref().map(|f| f.1.clone()).unwrap_or_default();
+        if all.is_empty() {
+            ui.label(RichText::new("No source found in the files. It may come from a conversation, or be unused.").color(DIM));
+            return;
+        }
+        let (sure, luck): (Vec<Find>, Vec<Find>) = all.into_iter().partition(|f| f.chance.is_some_and(|c| c > 0.999));
+        let lines = |ui: &mut Ui, v: &[Find]| {
+            for f in v {
+                let place = &p.places[f.place as usize];
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    ui.label(source(place));
+                    ui.label(RichText::new(spot(place)).color(DIM));
+                    if let Some(c) = f.chance.filter(|c| *c <= 0.999) {
+                        let c = c * 100.0;
+                        ui.label(RichText::new(if c < 1.0 { "under 1%".to_string() } else { format!("{c:.0}%") }).color(GOLD));
+                    }
+                    if f.from_level > 1 {
+                        ui.label(RichText::new(format!("from level {}", f.from_level)).color(DIM));
+                    }
+                });
+            }
+        };
+        const FEW: usize = 8;
+        let part = |ui: &mut Ui, id: &str, v: &[Find]| {
+            lines(ui, &v[..v.len().min(FEW)]);
+            if v.len() > FEW {
+                egui::CollapsingHeader::new(format!("{} more places", v.len() - FEW)).id_salt((id, &i.id)).show(ui, |ui| {
+                    lines(ui, &v[FEW..v.len().min(200)]);
+                    if v.len() > 200 {
+                        ui.label(RichText::new(format!("and {} more", v.len() - 200)).color(DIM));
+                    }
+                });
+            }
+        };
+        part(ui, "sure", &sure);
+        if !luck.is_empty() {
+            let title = format!("Random loot in {} places", luck.len());
+            if sure.is_empty() {
+                ui.label(RichText::new(title).strong());
+                part(ui, "luck", &luck);
+            } else {
+                egui::CollapsingHeader::new(title).id_salt(("luck", &i.id)).show(ui, |ui| part(ui, "luck more", &luck));
+            }
+        }
     }
 
     fn calculator(&mut self, ui: &mut Ui, i: &Item) {
@@ -663,6 +736,20 @@ impl App {
         });
         ui.add_space(8.0);
         egui::Grid::new("creature").num_columns(2).spacing([24.0, 6.0]).show(ui, |ui| creature_rows(ui, c));
+        if let Some(p) = &db.places {
+            let mut spots: Vec<String> = p.people.get(&c.id).into_iter().flatten().filter(|x| x.0 == c.name).map(|x| spot(&p.places[x.3 as usize])).collect();
+            spots.sort();
+            spots.dedup();
+            if !spots.is_empty() {
+                heading(ui, "Where");
+                for s in spots.iter().take(12) {
+                    ui.label(format!("• {s}"));
+                }
+                if spots.len() > 12 {
+                    ui.label(RichText::new(format!("and {} more", spots.len() - 12)).color(DIM));
+                }
+            }
+        }
         if !c.resistances.is_empty() {
             heading(ui, "Damage types");
             egui::Grid::new("resist").num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
@@ -688,7 +775,7 @@ impl App {
             .difficulty
             .iter()
             .filter_map(|(when, s)| {
-                let boosts: Vec<String> = text::split(r.stats.get("StatusData", s, "Boosts"), ';').into_iter().filter_map(|b| text::boost(b, &db.maps)).collect();
+                let boosts: Vec<String> = text::split(r.stats.get("StatusData", s, "Boosts"), ';').into_iter().filter_map(|b| text::boost(b, &db.common.maps)).collect();
                 let passives: Vec<String> = r.stats.get("StatusData", s, "Passives").split(';').map(|p| p.trim().to_string()).filter(|p| db.passive(r, p).is_some()).collect();
                 (!boosts.is_empty() || !passives.is_empty()).then_some((when, boosts, passives))
             })
@@ -800,6 +887,46 @@ impl App {
             None => {}
         }
     }
+}
+
+fn source(p: &Place) -> String {
+    match p.how {
+        How::World => "• Lying in the world".into(),
+        How::Inside => format!("• Inside {}", p.who),
+        How::Sold => format!("• Sold by {}", p.who),
+        How::Carried => format!("• Carried by {}", p.who),
+        How::Worn => format!("• Worn by {}", p.who),
+        How::Quest => format!("• Quest reward: {}", p.who),
+        How::Crafted => format!("• Made from {}", p.who),
+        How::Script => format!("• Given by a quest script: {}", p.who),
+        How::Table => format!("• In the loot table {}", p.who),
+    }
+}
+
+/// "Emerald Grove, Act 1 (X -410, Y 598)"
+fn spot(p: &Place) -> String {
+    let mut parts: Vec<String> = [p.area.as_str(), p.act].into_iter().filter(|s| !s.is_empty()).map(String::from).collect();
+    // where someone who follows the story is parked at first says little
+    if p.roams {
+        parts.push("moves with the story, this is where they start".into());
+    }
+    let mut s = parts.join(", ");
+    if let Some((x, y)) = p.at.filter(|_| !p.roams) {
+        s += &format!(" (X {x}, Y {y})");
+    }
+    if p.how == How::Table {
+        s += if s.is_empty() { "owner not in the files" } else { ", owner not in the files" };
+    } else if p.event && !p.roams && matches!(p.how, How::World | How::Inside) {
+        s += ", appears or moves during a quest";
+    } else if p.event && p.how == How::Sold && p.at.is_none() {
+        s += ", stock set by a quest";
+    }
+    s
+}
+
+/// Everything the search box should find an item by. Random loot is left out.
+fn sources(p: &Places, id: &str) -> String {
+    p.sure(id).take(200).map(|x| format!("{} {}\n", x.who, x.area)).collect()
 }
 
 fn kind_of(i: &Item) -> Kind {

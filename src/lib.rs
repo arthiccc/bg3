@@ -5,6 +5,7 @@ mod calc;
 mod db;
 mod pages;
 mod pak;
+mod places;
 mod search;
 mod stats;
 mod steam;
@@ -19,6 +20,7 @@ use eframe::egui::{self, Color32, RichText, TextureHandle};
 
 use calc::Edge;
 use db::{Db, Rarity};
+use places::Places;
 
 const GOLD: Color32 = Color32::from_rgb(222, 184, 110);
 const DIM: Color32 = Color32::from_gray(150);
@@ -80,6 +82,9 @@ struct Filter {
     ritual: bool,
     all_spells: bool,
     unnamed: bool,
+    act: String,
+    /// whether item locations are in, so the list is redone when they arrive
+    places: bool,
 }
 
 /// The attack calculator's fields.
@@ -111,8 +116,12 @@ struct App {
     path: String,
     db: Option<Db>,
     loading: Option<Receiver<Result<Db, String>>>,
+    /// the level files, read after everything else is on screen
+    finding: Option<Receiver<Result<Places, String>>>,
     error: Option<String>,
     sheets: Vec<TextureHandle>,
+    /// where the open item is
+    found: Option<(String, Vec<places::Find>)>,
     f: Filter,
     /// the filter the rows below were made with
     made: Option<Filter>,
@@ -140,8 +149,10 @@ impl App {
             path,
             db: None,
             loading: None,
+            finding: None,
             error: None,
             sheets: vec![],
+            found: None,
             f: Filter {
                 tab: Tab::Items,
                 honour: false,
@@ -158,6 +169,8 @@ impl App {
                 ritual: false,
                 all_spells: false,
                 unnamed: false,
+                act: String::new(),
+                places: false,
             },
             made: None,
             rows: vec![],
@@ -177,6 +190,8 @@ impl App {
         let (path, ctx) = (PathBuf::from(self.path.trim().trim_matches('"')), ctx.clone());
         self.error = None;
         self.loading = Some(rx);
+        self.finding = None;
+        self.f.places = false;
         std::thread::spawn(move || {
             tx.send(Db::load(&path)).ok();
             ctx.request_repaint();
@@ -184,6 +199,23 @@ impl App {
     }
 
     fn poll(&mut self, ctx: &egui::Context) {
+        use std::sync::mpsc::TryRecvError;
+        let found = self.finding.as_ref().and_then(|rx| match rx.try_recv() {
+            Ok(r) => Some(r),
+            Err(TryRecvError::Disconnected) => Some(Err("reading the level files failed".into())),
+            Err(TryRecvError::Empty) => None,
+        });
+        if let (Some(found), Some(db)) = (found, &mut self.db) {
+            self.finding = None;
+            match found {
+                Ok(p) => {
+                    db.add_places(p);
+                    self.found = None;
+                    self.f.places = true;
+                }
+                Err(e) => db.warnings.push(format!("Item locations: {e}")),
+            }
+        }
         let Some(done) = self.loading.as_ref().and_then(|rx| match rx.try_recv() {
             Ok(r) => Some(r),
             Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(Err("Reading the game files failed.".into())),
@@ -202,6 +234,15 @@ impl App {
                         ctx.load_texture(format!("icons{i}"), egui::ColorImage::new([l.w, l.h], px), egui::TextureOptions::LINEAR)
                     })
                     .collect();
+                let (tx, rx) = channel();
+                let (path, common, rules, ctx) = (PathBuf::from(self.path.trim().trim_matches('"')), db.common.clone(), db.normal.clone(), ctx.clone());
+                self.finding = Some(rx);
+                std::thread::spawn(move || {
+                    let found = places::load(&path, &common, &rules);
+                    drop(rules); // so the app can change it again
+                    tx.send(found).ok();
+                    ctx.request_repaint();
+                });
                 self.db = Some(db);
                 self.made = None;
                 self.debug_open();

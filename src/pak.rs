@@ -43,7 +43,10 @@ fn take(f: &mut File, at: u64, n: usize) -> Result<Vec<u8>, String> {
 }
 
 fn wanted(name: &str) -> bool {
+    let level = |s: &str| name.ends_with(&format!("/{s}/_merged.lsf"));
     name.starts_with("Localization/English/")
+        || (name.starts_with("Mods/")
+            && (name.contains("/Localization/") || name.contains("/Story/RawFiles/Goals/") || ["Items", "Characters", "Triggers", "LevelTemplates"].iter().any(|s| level(s))))
         || (name.starts_with("Public/") && (!name.contains("/Assets/") || name.contains("/Assets/Textures/Icons/")))
 }
 

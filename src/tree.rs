@@ -50,20 +50,24 @@ impl<'a> Bytes<'a> {
     }
 }
 
-/// Only what the game ships: version 6 and 7, not compressed again inside the pak.
+/// Only what the game ships: version 5 to 7, not compressed again inside the pak.
 pub fn lsf(b: &[u8]) -> Result<Vec<Node>, String> {
     let mut b = Bytes(b);
     if b.take(4)? != b"LSOF" {
         return Err("not an lsf file".into());
     }
     let version = b.u32()?;
-    if !(6..=7).contains(&version) {
+    if !(5..=7).contains(&version) {
         return Err(format!("lsf version {version} isn't supported"));
     }
     b.take(8)?; // engine version
     // sizes of the five sections, each as (unpacked, packed)
     let mut size = [0; 5];
-    for s in &mut size {
+    for (i, s) in size.iter_mut().enumerate() {
+        // version 5 has no second section
+        if version == 5 && i == 1 {
+            continue;
+        }
         *s = b.u32()? as usize;
         if b.u32()? != 0 {
             return Err("compressed lsf isn't supported".into());
@@ -136,8 +140,9 @@ fn value(kind: u32, b: &[u8]) -> String {
     match kind {
         1 | 19 if short(1) => b[0].to_string(),
         4 if short(4) => i32::from_le_bytes(b[..4].try_into().unwrap()).to_string(),
+        // one or more floats: sizes, positions, rotations
+        6 | 11..=13 if short(4) => b.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap()).to_string()).collect::<Vec<_>>().join(" "),
         5 if short(4) => u32::from_le_bytes(b[..4].try_into().unwrap()).to_string(),
-        6 if short(4) => f32::from_le_bytes(b[..4].try_into().unwrap()).to_string(),
         20..=23 | 29 | 30 => cstr(b),
         // u16 version, i32 length, handle
         28 if short(6) => cstr(&b[6..]),

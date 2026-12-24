@@ -2,28 +2,40 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::pak::Paks;
+use crate::places::Places;
 use crate::stats::Stats;
 use crate::text::{self, LevelMaps};
 use crate::texture;
 use crate::tree::{self, Node};
 
 /// In the order the game loads them: a later one can change an earlier one.
-const MODULES: [&str; 5] = ["Shared", "SharedDev", "Gustav", "GustavDev", "GustavX"];
+pub const MODULES: [&str; 5] = ["Shared", "SharedDev", "Gustav", "GustavDev", "GustavX"];
 /// Loaded on top of those in Honour mode.
 const HONOUR: [&str; 2] = ["Honour", "HonourX"];
 const ABILITIES: [&str; 7] = ["", "Strength", "Dexterity", "Constitution", "Intelligence", "Wisdom", "Charisma"];
 
+/// What something holds. Tables are treasure table names, contents are item templates.
 #[derive(Clone, Default)]
-struct Template {
-    name: String,
+pub struct Loot {
+    pub tables: Vec<String>,
+    pub trade: Vec<String>,
+    pub contents: Vec<String>,
+    pub equipment: String,
+}
+
+#[derive(Clone, Default)]
+pub struct Template {
+    pub name: String,
     text: String,
-    icon: String,
-    stats: String,
-    kind: String,
+    pub icon: String,
+    pub stats: String,
+    pub kind: String,
     parent: String,
-    level: String,
+    pub level: String,
+    loot: Loot,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
@@ -83,6 +95,8 @@ pub struct Item {
     pub properties: Vec<String>,
     pub proficiency: Vec<String>,
     pub weight: f64,
+    /// loot tables can ask for anything of a category
+    pub category: String,
     pub weapon: Option<Weapon>,
     /// "16 + Dexterity (max 2)"
     pub ac: String,
@@ -128,6 +142,7 @@ pub struct Spell {
     pub classes: Vec<(String, u32)>,
 }
 
+#[derive(Clone)]
 pub struct Creature {
     pub id: String,
     pub name: String,
@@ -205,16 +220,17 @@ pub struct Icon {
 }
 
 pub struct Db {
-    pub normal: Rules,
-    pub honour: Rules,
+    pub normal: Arc<Rules>,
+    pub honour: Arc<Rules>,
     pub classes: Vec<Class>,
     pub feats: Vec<Feat>,
     pub icons: HashMap<String, Icon>,
     /// decoded icon sheets, taken by the UI when it uploads them
     pub sheets: Vec<texture::Level>,
-    pub maps: LevelMaps,
     pub warnings: Vec<String>,
-    texts: HashMap<String, String>,
+    pub common: Arc<Common>,
+    /// comes in after the rest
+    pub places: Option<Places>,
 }
 
 /// The Data folder, whether `p` is the game folder, Data itself or bin.
@@ -222,7 +238,7 @@ pub fn data_folder(p: &Path) -> Option<PathBuf> {
     [p.join("Data"), p.to_path_buf(), p.join("..").join("Data")].into_iter().find(|d| d.join("Shared.pak").is_file() && d.join("Gustav.pak").is_file())
 }
 
-fn list(s: &str, sep: char) -> Vec<String> {
+pub fn list(s: &str, sep: char) -> Vec<String> {
     s.split(sep).map(str::trim).filter(|x| !x.is_empty()).map(String::from).collect()
 }
 
@@ -231,7 +247,7 @@ fn num(s: &str) -> f64 {
 }
 
 /// Text by the "handle;version" form the stats files use.
-fn lookup(texts: &HashMap<String, String>, handle: &str) -> String {
+pub fn lookup(texts: &HashMap<String, String>, handle: &str) -> String {
     texts.get(handle.split(';').next().unwrap_or_default()).cloned().unwrap_or_default()
 }
 
@@ -294,10 +310,12 @@ impl Source<'_> {
 }
 
 /// Shared by both rulesets.
-struct Common {
-    texts: HashMap<String, String>,
-    maps: LevelMaps,
-    templates: HashMap<String, Template>,
+pub struct Common {
+    pub texts: HashMap<String, String>,
+    pub maps: LevelMaps,
+    pub templates: HashMap<String, Template>,
+    /// level piece template -> its level
+    pub sublevels: HashMap<String, String>,
     /// stats entry -> templates made for it
     by_stats: HashMap<String, Vec<String>>,
     /// guid -> text, for "additional damage per level" lines
@@ -308,7 +326,7 @@ struct Common {
 
 impl Common {
     /// A template field, from its parent if it has none itself.
-    fn field(&self, id: &str, f: impl Fn(&Template) -> &String) -> String {
+    pub fn field(&self, id: &str, f: impl Fn(&Template) -> &String) -> String {
         let mut at = id;
         for _ in 0..20 {
             let Some(t) = self.templates.get(at) else { break };
@@ -319,7 +337,25 @@ impl Common {
         }
         String::new()
     }
-    fn say(&self, handle: &str, args: &str) -> String {
+    /// What an object holds: its own list, or its template's.
+    pub fn loot(&self, id: &str, own: &Loot) -> Loot {
+        let mut out = own.clone();
+        let mut at = id;
+        for _ in 0..20 {
+            let Some(t) = self.templates.get(at) else { break };
+            for (a, b) in [(&mut out.tables, &t.loot.tables), (&mut out.trade, &t.loot.trade), (&mut out.contents, &t.loot.contents)] {
+                if a.is_empty() {
+                    a.clone_from(b);
+                }
+            }
+            if out.equipment.is_empty() {
+                out.equipment.clone_from(&t.loot.equipment);
+            }
+            at = &t.parent;
+        }
+        out
+    }
+    pub fn say(&self, handle: &str, args: &str) -> String {
         text::describe(&lookup(&self.texts, handle), args, &self.maps)
     }
 }
@@ -339,9 +375,24 @@ impl Db {
         }
 
         let mut templates = HashMap::new();
-        for n in src.nodes("RootTemplates/").into_iter().flatten() {
-            if n.id == "GameObjects" && matches!(n.get("Type"), "item" | "character") {
+        let mut sublevels = HashMap::new();
+        for nodes in src.nodes("RootTemplates/") {
+            let mut loot: HashMap<usize, Loot> = HashMap::new();
+            for n in nodes.iter().filter(|n| matches!(n.id.as_str(), "InventoryItem" | "TreasureItem" | "Item")) {
+                // up to the template it belongs to
+                let top = std::iter::successors(n.parent, |p| nodes[*p].parent).find(|p| nodes[*p].id == "GameObjects");
+                if let Some(top) = top {
+                    loot.entry(top).or_default().node(&nodes, n);
+                }
+            }
+            for (i, n) in nodes.iter().enumerate().filter(|(_, n)| n.id == "GameObjects") {
                 let g = |k: &str| n.get(k).to_string();
+                if n.get("Type") == "LevelTemplate" {
+                    sublevels.insert(g("MapKey"), g("SubLevelName"));
+                }
+                if !matches!(n.get("Type"), "item" | "character") {
+                    continue;
+                }
                 templates.insert(
                     g("MapKey"),
                     Template {
@@ -352,6 +403,7 @@ impl Db {
                         kind: g("Type"),
                         parent: g("ParentTemplateId"),
                         level: g("LevelOverride"),
+                        loot: Loot { equipment: g("Equipment"), ..loot.remove(&i).unwrap_or_default() },
                     },
                 );
             }
@@ -371,7 +423,7 @@ impl Db {
             }
         }
 
-        let mut common = Common { texts, maps, templates, by_stats, extra, taught: HashMap::new() };
+        let mut common = Common { texts, maps, templates, sublevels, by_stats, extra, taught: HashMap::new() };
         let (classes, feats) = progressions(&mut src, &mut common);
 
         let mut build = |honour: bool| rules(src.stats(honour), &common);
@@ -382,18 +434,50 @@ impl Db {
 
         let (icons, sheets) = icons(&mut src);
         let warnings = src.warnings;
-        let Common { texts, maps, .. } = common;
-        Ok(Db { normal, honour, classes, feats, icons, sheets, maps, warnings, texts })
+        Ok(Db { normal: Arc::new(normal), honour: Arc::new(honour), classes, feats, icons, sheets, warnings, common: Arc::new(common), places: None })
     }
 
     pub fn rules(&self, honour: bool) -> &Rules {
         if honour { &self.honour } else { &self.normal }
     }
 
+    /// Adds the level data, and the names it has for creatures whose templates have none.
+    pub fn add_places(&mut self, mut places: Places) {
+        self.warnings.append(&mut places.warnings);
+        for r in [&mut self.normal, &mut self.honour] {
+            // the thread that read the places has let go of these by now
+            let Some(r) = Arc::get_mut(r) else { continue };
+            let mut named: HashMap<&str, Vec<(&str, &str, &str)>> = HashMap::new();
+            for (id, all) in &places.people {
+                for (name, icon, level, _) in all {
+                    let v = named.entry(id).or_default();
+                    if !v.iter().any(|x| x.0 == name) {
+                        v.push((name, icon, level));
+                    }
+                }
+            }
+            let mut out: Vec<Creature> = vec![];
+            let mut had: HashSet<(String, String)> = r.creatures.iter().filter(|c| !c.unnamed).map(|c| (c.id.clone(), c.name.clone())).collect();
+            for c in r.creatures.drain(..) {
+                for (name, icon, level) in named.get(c.id.as_str()).into_iter().flatten() {
+                    if had.insert((c.id.clone(), name.to_string())) {
+                        out.push(Creature { name: name.to_string(), icon: icon.to_string(), level: level.to_string(), unnamed: false, ..c.clone() });
+                    }
+                }
+                if !(c.unnamed && named.contains_key(c.id.as_str())) {
+                    out.push(c);
+                }
+            }
+            sort_creatures(&mut out);
+            r.creatures = out;
+        }
+        self.places = Some(places);
+    }
+
     fn named(&self, r: &Rules, kind: &str, id: &str) -> Option<Named> {
         r.stats.find(kind, id)?;
         let g = |k: &str| r.stats.get(kind, id, k);
-        let say = |k: &str, args: &str| text::describe(&lookup(&self.texts, g(k)), g(args), &self.maps);
+        let say = |k: &str, args: &str| self.common.say(g(k), g(args));
         Some(Named { name: say("DisplayName", ""), text: say("Description", "DescriptionParams"), icon: g("Icon").to_string() })
     }
 
@@ -421,6 +505,10 @@ impl Db {
     }
 }
 
+fn sort_creatures(v: &mut [Creature]) {
+    v.sort_by(|a, b| a.unnamed.cmp(&b.unnamed).then(a.name.cmp(&b.name)).then(a.id.cmp(&b.id)));
+}
+
 fn rules(stats: Stats, c: &Common) -> Rules {
     let mut items: Vec<Item> = ["Weapon", "Armor", "Object"].into_iter().flat_map(|k| items_of(&stats, c, k)).collect();
     items.sort_by(|a, b| a.name.cmp(&b.name).then(a.spare.cmp(&b.spare)).then(a.id.len().cmp(&b.id.len())).then(a.id.cmp(&b.id)));
@@ -435,7 +523,7 @@ fn rules(stats: Stats, c: &Common) -> Rules {
     let mut spells = spells(&stats, c);
     spells.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
     let mut creatures = creatures(&stats, c);
-    creatures.sort_by(|a, b| a.unnamed.cmp(&b.unnamed).then(a.name.cmp(&b.name)).then(a.id.cmp(&b.id)));
+    sort_creatures(&mut creatures);
     let item_at = items.iter().enumerate().map(|(i, x)| (x.id.clone(), i)).collect();
     let spell_at = spells.iter().enumerate().map(|(i, x)| (x.id.clone(), i)).collect();
     Rules { stats, items, spells, creatures, item_at, spell_at }
@@ -476,7 +564,8 @@ fn items_of(stats: &Stats, c: &Common, kind: &'static str) -> Vec<Item> {
         let all = [g("DefaultBoosts"), g("Boosts"), g("BoostsOnEquipMainHand"), g("BoostsOnEquipOffHand")];
         let mut spells: Vec<String> = vec![];
         let mut boosts: Vec<String> = vec![];
-        for b in all.iter().flat_map(|a| text::split(a, ';')) {
+        // an object's own boosts are about being hit or thrown, not something you get
+        for b in all.iter().filter(|_| kind != "Object").flat_map(|a| text::split(a, ';')) {
             if let Some(("UnlockSpell", _)) = text::call(b) {
                 continue;
             }
@@ -565,6 +654,7 @@ fn items_of(stats: &Stats, c: &Common, kind: &'static str) -> Vec<Item> {
             properties: properties.iter().map(|p| text::words(p)).collect(),
             proficiency: proficiency.iter().map(|p| text::words(p)).collect(),
             weight: num(g("Weight")),
+            category: category.to_string(),
             weapon,
             ac,
             base_ac,
@@ -990,6 +1080,31 @@ mod tests {
         assert_eq!(db.classes.len(), 12);
         assert!(db.classes.iter().all(|c| c.subclasses.len() >= 4));
         assert!(!db.honour_changes("Character", "GLO_Raphael").is_empty());
+
+        let t = std::time::Instant::now();
+        let p = crate::places::load(Path::new(&path), &db.common, &db.normal).unwrap();
+        println!("places in {:?}: {}", t.elapsed(), p.places.len());
+        assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+        let r = &db.normal;
+        let real: Vec<&Item> = r.items.iter().filter(|i| !i.spare && i.rarity > Rarity::Common && i.kind != "Object").collect();
+        let lost: Vec<&str> = real.iter().filter(|i| p.of(&i.id, &i.category).is_empty()).map(|i| i.id.as_str()).collect();
+        println!("{} of {} magic items have no source: {:?}", lost.len(), real.len(), lost);
+        for id in std::env::var("BG3_WHERE").unwrap_or_default().split(',').filter(|s| !s.is_empty()) {
+            for i in r.items.iter().filter(|i| i.name.contains(id) || i.id == id) {
+                println!("== {} [{}]", i.name, i.id);
+                for f in p.of(&i.id, &i.category).iter().take(8) {
+                    println!("   {:?} {:?} lvl {}", p.places[f.place as usize], f.chance, f.from_level);
+                }
+            }
+        }
+        let mut areas: HashMap<(&str, &str), usize> = HashMap::new();
+        p.places.iter().for_each(|x| *areas.entry((x.act, x.area.as_str())).or_default() += 1);
+        let mut areas: Vec<_> = areas.into_iter().collect();
+        areas.sort_by_key(|a| std::cmp::Reverse(a.1));
+        println!("{:?}", &areas[..60.min(areas.len())]);
+        let mut db = db;
+        db.add_places(p);
+        println!("{} creatures still unnamed", db.normal.creatures.iter().filter(|c| c.unnamed).count());
     }
 
     #[test]
