@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use crate::advice;
 use crate::db::{Common, MODULES};
 use crate::pak::Paks;
-use crate::places::{Drops, Tables, guids};
+use crate::places::{Drops, Tables, guids, stem};
 use crate::text;
 use crate::tree::{self, Node};
 
@@ -94,7 +94,9 @@ pub struct Quests {
     /// (quest, step) -> (talk, choice, whether it takes the roll to succeed)
     pub paths: HashMap<(usize, usize), Vec<(usize, usize, bool)>>,
     /// treasure table -> the quest or event that gives it
-    pub tables: HashMap<String, String>,
+    pub tables: HashMap<String, (String, String)>,
+    /// script -> the one or two quests it's most about
+    pub scripts: HashMap<String, Vec<usize>>,
     pub warnings: Vec<String>,
 }
 
@@ -258,7 +260,8 @@ pub fn load(paks: &Paks, c: &Common, known_items: &HashSet<String>, tables: &Tab
                     out.quests[q].steps[s].rewards.extend(items(&tables.drops(table, &mut memo, 0), known_items));
                     let quest = &out.quests[q];
                     let name = if quest.title.is_empty() { event(&quest.steps[s]).0 } else { quest.title.clone() };
-                    out.tables.insert(table.to_string(), name);
+                    let id = if quest.title.is_empty() { String::new() } else { quest.id.clone() };
+                    out.tables.insert(table.to_string(), (name, id));
                 }
                 _ => {}
             }
@@ -268,9 +271,12 @@ pub fn load(paks: &Paks, c: &Common, known_items: &HashSet<String>, tables: &Tab
     step_flags.remove("");
 
     // scripts: flags that move the journal along
+    let mut sources: Vec<(&str, String)> = vec![];
     let mut chained: Vec<((usize, usize), (usize, usize))> = vec![];
     for f in MODULES.iter().flat_map(|m| paks.list(&format!("Mods/{m}/Story/RawFiles/Goals/"), ".txt")) {
         let Ok(src) = paks.text(f) else { continue };
+        sources.push((f, src));
+        let src = &sources[sources.len() - 1].1;
         // IF FlagSet((FLAG)x, ...) ... THEN QuestUpdate(_, "Quest", "Step")
         let mut rule: Vec<(String, String, bool)> = vec![];
         let mut acting = false;
@@ -316,6 +322,32 @@ pub fn load(paks: &Paks, c: &Common, known_items: &HashSet<String>, tables: &Tab
                 chained.extend(key(0, 1).zip(to));
             }
         }
+    }
+    // which quests each script is about, by the flags and journal steps it touches
+    let mut about: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (g, v) in &step_flags {
+        let mut q: Vec<usize> = v.iter().map(|k| k.0).collect();
+        q.sort();
+        q.dedup();
+        about.insert(g, q);
+    }
+    let by_id: HashMap<String, usize> = out.quests.iter().enumerate().map(|(i, q)| (q.id.clone(), i)).collect();
+    for (file, src) in &sources {
+        let mut n: HashMap<usize, f64> = HashMap::new();
+        for line in src.lines().map(str::trim).filter(|l| !l.starts_with("//") && !l.starts_with("DB_QuestDef_")) {
+            for q in line.split('"').skip(1).step_by(2).filter_map(|x| by_id.get(x)) {
+                *n.entry(*q).or_default() += 1.0;
+            }
+            for v in guids(line).filter_map(|g| about.get(g)) {
+                for q in v {
+                    *n.entry(*q).or_default() += 1.0 / v.len() as f64;
+                }
+            }
+        }
+        let mut v: Vec<(usize, f64)> = n.into_iter().filter(|(q, _)| !out.quests[*q].title.is_empty() && !out.quests[*q].id.starts_with("HIDDEN")).collect();
+        v.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        let Some(top) = v.first().map(|x| x.1).filter(|t| *t >= 5.0) else { continue };
+        out.scripts.insert(stem(file).to_string(), v.into_iter().filter(|x| x.1 >= top * 0.4).take(2).map(|x| x.0).collect());
     }
     // what a flag sets off also sets off the steps chained to it
     for v in step_flags.values_mut() {
@@ -701,7 +733,7 @@ mod tests {
         let Ok(path) = std::env::var("BG3_PATH") else { return };
         let path = std::path::Path::new(&path);
         let db = crate::db::Db::load(path).unwrap();
-        let (_, rest) = crate::places::load(path, &db.common, &db.normal).unwrap();
+        let (mut found, rest) = crate::places::load(path, &db.common, &db.normal).unwrap();
         let t = std::time::Instant::now();
         let ids = db.normal.items.iter().map(|i| i.id.clone()).collect();
         let q = load(&rest.paks, &db.common, &ids, &rest.tables, &rest.names);
@@ -719,6 +751,15 @@ mod tests {
         for t in advice::TIMERS {
             assert!(!region(t.0).0.is_empty() && (t.1.is_empty() || q.quest(t.1).is_some()), "{t:?}");
         }
+        let title = |s: &str| q.scripts.get(s).map(|v| v.iter().map(|i| q.quests[*i].title.as_str()).collect::<Vec<_>>());
+        assert_eq!(title("Act3_GEN_OrinsAbduction"), Some(vec!["Get Orin's Netherstone"]));
+        found.name_quests(&q.tables);
+        // Orin's dagger waits off the map until a script hands it over
+        let show = |id: &str| found.sure(id).map(|p| (p.how, p.who.clone(), p.at, title(&p.script), p.quest.clone())).collect::<Vec<_>>();
+        println!("{:?}\n{:?}", show("MAG_WYR_Orin_Bhaalist_Dagger"), show("MAG_PHB_Ring_Of_Protection"));
+        assert!(show("MAG_WYR_Orin_Bhaalist_Dagger").iter().any(|p| p.1 == "Orin the Red" || p.1 == "Orin"));
+        assert!(show("MAG_WYR_Orin_Bhaalist_Dagger").iter().all(|p| p.2.is_none()));
+        assert!(show("MAG_PHB_Ring_Of_Protection").iter().any(|p| p.4 == "DEN_IdolTheft"));
         for a in q.areas() {
             println!("area {a:?}");
         }

@@ -53,6 +53,10 @@ pub struct Place {
     pub event: bool,
     /// a character that follows the story from place to place
     pub roams: bool,
+    /// the story script that handles it, to find its quest
+    pub script: String,
+    /// journal id, for quest rewards
+    pub quest: String,
 }
 
 #[derive(Clone, Copy)]
@@ -82,11 +86,12 @@ impl Places {
     }
 
     /// Gives quest rewards their journal titles.
-    pub fn name_quests(&mut self, tables: &HashMap<String, String>) {
-        for (t, name) in tables {
+    pub fn name_quests(&mut self, tables: &HashMap<String, (String, String)>) {
+        for (t, (name, quest)) in tables {
             if let Some(p) = self.by_table.get(t).map(|i| &mut self.places[*i as usize]) {
                 p.how = How::Quest;
                 p.who.clone_from(name);
+                p.quest.clone_from(quest);
             }
         }
     }
@@ -497,6 +502,11 @@ impl World<'_> {
 }
 
 /// "Act1_DEN_GoblinHunt" -> ("Act 1", "DEN Goblin Hunt")
+/// "Mods/.../Act1_DEN_General.txt" -> "Act1_DEN_General"
+pub fn stem(file: &str) -> &str {
+    file.rsplit('/').next().unwrap_or("").trim_end_matches(".txt")
+}
+
 pub fn goal(file: &str) -> (&'static str, String) {
     let name = file.rsplit('/').next().unwrap_or(file).trim_end_matches(".txt");
     let act = [("Act0", "Prologue"), ("TUT", "Prologue"), ("Act1", "Act 1"), ("Act2b", "Between act 2 and 3"), ("Act2", "Act 2"), ("Act3c", "Epilogue"), ("Act3", "Act 3")];
@@ -534,7 +544,8 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
     // what the scripts say
     let mut subregions: HashMap<String, (String, i32)> = HashMap::new();
     let mut waypoints: HashMap<String, String> = HashMap::new();
-    let mut moved: HashSet<String> = HashSet::new();
+    let mut moved: HashMap<String, String> = HashMap::new(); // object, script
+    let mut handed: HashMap<String, String> = HashMap::new(); // item, who gets it or ""
     let mut stock: Vec<(String, String, String)> = vec![]; // who, table, file
     let mut given: Vec<(String, String)> = vec![]; // template, file
     let mut regions: HashMap<String, HashMap<&'static str, usize>> = HashMap::new(); // "DEN" -> how often each act
@@ -561,7 +572,19 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
                 }
             } else {
                 if matches!(name, "SetOnStage" | "ToInventory" | "PROC_SetOnStage") {
-                    moved.extend(guids(line).take(1).map(String::from));
+                    if let Some(g) = guids(line).next() {
+                        // the savegame fixes repeat what other scripts do
+                        let by = moved.entry(g.to_string()).or_default();
+                        if by.is_empty() && !["Savegame", "Debug"].iter().any(|k| file.contains(k)) {
+                            *by = stem(&file).to_string();
+                        }
+                        if name == "ToInventory" {
+                            let to = handed.entry(g.to_string()).or_default();
+                            if let Some(who) = guids(line).nth(1).filter(|_| to.is_empty()) {
+                                *to = who.to_string();
+                            }
+                        }
+                    }
                 }
                 // the forge's results: the thing it makes comes first, then its mould
                 if name.ends_with("_Result") {
@@ -596,6 +619,7 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
     let mut used: HashSet<String> = HashSet::new();
     let mut memo = HashMap::new();
     let mut everyone: HashMap<String, (String, u32)> = HashMap::new();
+    let mut owners: Vec<(u32, String)> = vec![]; // place, who a script gives it to
     let mut done: HashSet<(String, String)> = HashSet::new();
     for (level, act) in WORLD {
         let mut pieces = vec![];
@@ -637,7 +661,7 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
                     }
                     let Some(p) = &o.pose else { continue };
                     let p = pose.point(p.at);
-                    let base = Place { how: How::World, who: String::new(), act, area: area(p), at: Some((p[0].round() as i32, p[2].round() as i32)), event: moved.contains(&o.guid), roams: o.global && kind == "Characters" };
+                    let base = Place { how: How::World, who: String::new(), act, area: area(p), at: Some((p[0].round() as i32, p[2].round() as i32)), event: moved.contains_key(&o.guid), roams: o.global && kind == "Characters", script: moved.get(&o.guid).cloned().unwrap_or_default(), quest: String::new() };
                     let person = kind == "Characters";
                     let mut base = base;
                     // parked outside any named area until the story needs them: not a place to look
@@ -659,7 +683,16 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
                             out.people.entry(stats).or_default().push((who.clone(), pick(&o.icon, |t| &t.icon), pick(&o.level, |t| &t.level), at));
                         }
                     } else if let Some(id) = if o.stats.is_empty() { stats_of(&o.template) } else { Some(o.stats.clone()) } {
-                        let place = add(&mut out, How::World, "");
+                        // parked off the map until a script hands it over
+                        let place = match handed.get(&o.guid).filter(|_| base.area.starts_with(&level_name)) {
+                            Some(to) => {
+                                let place = add(&mut out, How::Script, "");
+                                (out.places[place as usize].at, out.places[place as usize].area) = (None, String::new());
+                                owners.push((place, to.clone()));
+                                place
+                            }
+                            None => add(&mut out, How::World, ""),
+                        };
                         out.items.entry(id).or_default().push(Find { place, chance: Some(1.0), from_level: 0 });
                     }
 
@@ -694,10 +727,16 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
         w.seen.clear(); // the next level uses other pieces
     }
 
+    for (place, who) in owners {
+        if let Some((name, _)) = everyone.get(&who).filter(|p| !p.0.is_empty()) {
+            let p = &mut out.places[place as usize];
+            (p.how, p.who) = (How::Carried, name.clone());
+        }
+    }
     for (who, table, file) in stock {
         let (act, _) = goal(&file);
         let Some((name, _)) = everyone.get(&who).filter(|p| !p.0.is_empty()) else { continue };
-        out.places.push(Place { how: How::Sold, who: name.clone(), act, area: String::new(), at: None, event: true, roams: false });
+        out.places.push(Place { how: How::Sold, who: name.clone(), act, area: String::new(), at: None, event: true, roams: false, script: stem(&file).to_string(), quest: String::new() });
         let place = out.places.len() as u32 - 1;
         used.insert(table.clone());
         put(&mut out, &tables.drops(&table, &mut memo, 0), place);
@@ -705,7 +744,7 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
     for (template, file) in given {
         let Some(id) = stats_of(&template) else { continue };
         let (act, name) = goal(&file);
-        out.places.push(Place { how: How::Script, who: name, act, area: String::new(), at: None, event: true, roams: false });
+        out.places.push(Place { how: How::Script, who: name, act, area: String::new(), at: None, event: true, roams: false, script: stem(&file).to_string(), quest: String::new() });
         out.items.entry(id).or_default().push(Find { place: out.places.len() as u32 - 1, chance: Some(1.0), from_level: 0 });
     }
     // tables no one placed holds: quest rewards say so in their name
@@ -716,7 +755,7 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
         let act = t.split('_').next().and_then(|r| regions.get(r)).and_then(|a| a.iter().max_by_key(|x| (x.1, x.0))).map_or("", |a| a.0);
         let quest = t.contains("Reward");
         let name = text::words(&t.split_once('_').map_or(t.as_str(), |x| x.1).replace("Reward", "").replace("Quest", ""));
-        out.places.push(Place { how: if quest { How::Quest } else { How::Table }, who: name.trim().trim_end_matches(" For").to_string(), act, area: String::new(), at: None, event: false, roams: false });
+        out.places.push(Place { how: if quest { How::Quest } else { How::Table }, who: name.trim().trim_end_matches(" For").to_string(), act, area: String::new(), at: None, event: false, roams: false, script: String::new(), quest: String::new() });
         let place = out.places.len() as u32 - 1;
         out.by_table.insert(t.clone(), place);
         put(&mut out, &tables.drops(t, &mut memo, 0), place);
@@ -730,7 +769,7 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
                 let n = names.get(p.as_str()).map_or_else(|| text::words(p), |n| n.to_string());
                 who.push(n);
             }
-            out.places.push(Place { how: How::Crafted, who: who.join(" + "), act: "", area: String::new(), at: None, event: false, roams: false });
+            out.places.push(Place { how: How::Crafted, who: who.join(" + "), act: "", area: String::new(), at: None, event: false, roams: false, script: String::new(), quest: String::new() });
             out.items.entry(result).or_default().push(Find { place: out.places.len() as u32 - 1, chance: Some(1.0), from_level: 0 });
         }
     }

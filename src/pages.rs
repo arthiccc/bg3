@@ -610,13 +610,35 @@ impl App {
             return;
         }
         let (sure, luck): (Vec<Find>, Vec<Find>) = all.into_iter().partition(|f| f.chance.is_some_and(|c| c > 0.999));
+        // a quest to open once the list is drawn
+        let open = std::cell::Cell::new(None);
         let lines = |ui: &mut Ui, v: &[Find]| {
             for f in v {
                 let place = &p.places[f.place as usize];
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 5.0;
-                    ui.label(source(place));
+                    let quests = db.quests.as_ref();
+                    let link = |ui: &mut Ui, i: usize, name: &str| {
+                        if ui.link(name).on_hover_text("Open the quest").clicked() {
+                            open.set(Some(i));
+                        }
+                    };
+                    match quests.and_then(|q| q.quest(&place.quest)) {
+                        Some(i) => {
+                            ui.label("• Quest reward:");
+                            link(ui, i, &place.who);
+                        }
+                        None => {
+                            ui.label(source(place));
+                        }
+                    }
                     ui.label(RichText::new(spot(place)).color(DIM));
+                    if let Some((q, v)) = quests.and_then(|q| Some((q, q.scripts.get(&place.script)?))) {
+                        ui.label(RichText::new("· likely quest:").color(DIM));
+                        for i in v {
+                            link(ui, *i, &q.quests[*i].title);
+                        }
+                    }
                     if let Some(c) = f.chance.filter(|c| *c <= 0.999) {
                         let c = c * 100.0;
                         ui.label(RichText::new(if c < 1.0 { "under 1%".to_string() } else { format!("{c:.0}%") }).color(GOLD));
@@ -648,6 +670,10 @@ impl App {
             } else {
                 egui::CollapsingHeader::new(title).id_salt(("luck", &i.id)).show(ui, |ui| part(ui, "luck more", &luck));
             }
+        }
+        if let Some(i) = open.get() {
+            let id = db.quests.as_ref().map(|q| q.quests[i].id.clone());
+            self.visit(Tab::Quests, |o| (o.view, o.quest) = (View::Quests, id));
         }
     }
 
@@ -1561,6 +1587,7 @@ fn source(p: &Place) -> String {
         How::Worn => format!("• Worn by {}", p.who),
         How::Quest => format!("• Quest reward: {}", p.who),
         How::Crafted => format!("• Made from {}", p.who),
+        How::Script if p.who.is_empty() => "• Given to you by the story".into(),
         How::Script => format!("• Given by a quest script: {}", p.who),
         How::Table => format!("• In the loot table {}", p.who),
     }
