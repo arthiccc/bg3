@@ -1223,6 +1223,11 @@ impl App {
 
     /// What the game shows when you point at an item.
     pub fn item_tip(&self, ui: &mut Ui, db: &Db, i: &Item) {
+        self.item_card(ui, db, i);
+        ui.label(RichText::new("Click for where to get it").small().color(DIM));
+    }
+
+    pub fn item_card(&self, ui: &mut Ui, db: &Db, i: &Item) {
         let r = db.rules(self.f.honour);
         ui.set_max_width(380.0);
         ui.horizontal(|ui| {
@@ -1266,7 +1271,6 @@ impl App {
         if !i.text.is_empty() {
             ui.label(RichText::new(&i.text).italics().size(12.0).color(DIM));
         }
-        ui.label(RichText::new("Click for where to get it").small().color(DIM));
     }
 
     pub fn item_link(&mut self, ui: &mut Ui, db: &Db, i: &Item) {
@@ -1696,7 +1700,7 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             if let Some(v) = self.voice.as_ref().filter(|v| v.has.contains(&s.line.0)) {
-                let icon = RichText::new(if playing { "⏹" } else { "▶" }).size(11.0).color(GOLD);
+                let icon = RichText::new(if playing { "■" } else { "⏵" }).size(11.0).color(GOLD);
                 if ui.add(egui::Button::new(icon).small()).on_hover_text(if playing { "Stop" } else { "Play this line" }).clicked() {
                     if playing { v.stop() } else { v.play(vec![s.line.clone()]) }
                 }
@@ -2052,7 +2056,7 @@ impl App {
                 ui.label(RichText::new(format!("Part {}", number(*p).unwrap_or(0))).strong().size(15.0).color(GOLD));
                 let lines: Vec<_> = part.scene.iter().map(|s| s.line.clone()).collect();
                 if let Some(v) = self.voice.as_ref().filter(|v| lines.iter().filter(|l| v.has.contains(&l.0)).count() > 1)
-                    && ui.small_button("▶ Play all").clicked()
+                    && ui.small_button("⏵ Play all").clicked()
                 {
                     v.play(lines);
                 }

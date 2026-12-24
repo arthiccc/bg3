@@ -333,11 +333,32 @@ impl App {
         if !under.is_empty() && !hit.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             hit.clone().on_hover_ui_at_pointer(|ui| {
-                for (_, i) in under.iter().take(8) {
-                    ui.label(RichText::new(&v.marks[*i].name).color(v.marks[*i].color));
+                // the nearest item in full, or else the nearest pin
+                let item = |i: usize| match &v.marks[i].goes {
+                    Goes::Item(id) => db.rules(self.f.honour).item_at.get(id).map(|n| &db.rules(self.f.honour).items[*n]),
+                    _ => None,
+                };
+                let first = under.iter().map(|x| x.1).find(|i| item(*i).is_some()).unwrap_or(under[0].1);
+                let m = &v.marks[first];
+                match item(first) {
+                    Some(i) => self.item_card(ui, db, i),
+                    None => {
+                        ui.label(RichText::new(&m.name).size(15.0).strong().color(m.color));
+                    }
                 }
-                if under.len() > 8 {
-                    ui.label(RichText::new(format!("and {} more", under.len() - 8)).color(DIM));
+                if !m.note.is_empty() && m.note != m.name {
+                    ui.label(RichText::new(&m.note).size(12.5).color(if item(first).is_some() { GOLD } else { DIM }));
+                }
+                let rest: Vec<&Mark> = under.iter().filter(|x| x.1 != first).map(|x| &v.marks[x.1]).collect();
+                if !rest.is_empty() {
+                    ui.separator();
+                    ui.label(RichText::new("Also here. Click to see them all").small().color(DIM));
+                    for m in rest.iter().take(6) {
+                        ui.label(RichText::new(&m.name).color(m.color));
+                    }
+                    if rest.len() > 6 {
+                        ui.label(RichText::new(format!("and {} more", rest.len() - 6)).color(DIM));
+                    }
                 }
             });
         }
@@ -416,7 +437,7 @@ impl App {
             egui::Area::new(egui::Id::unique("map card")).pivot(Align2::LEFT_BOTTOM).fixed_pos(view.left_bottom() + vec2(12.0, -40.0)).show(ui.ctx(), |ui| {
                 frame.show(ui, |ui| {
                     ui.set_width(300.0);
-                    egui::ScrollArea::vertical().max_height(view.height() * 0.45).show(ui, |ui| {
+                    egui::ScrollArea::vertical().max_height(view.height() * 0.45).min_scrolled_height(view.height() * 0.45).show(ui, |ui| {
                         for i in &v.picked {
                             let m = &v.marks[*i];
                             ui.horizontal(|ui| {
@@ -427,8 +448,16 @@ impl App {
                                     let name = RichText::new(&m.name).color(m.color);
                                     if matches!(m.goes, Goes::Nowhere) {
                                         ui.label(name.strong());
-                                    } else if ui.link(name).clicked() {
-                                        go = Some(m.goes.clone());
+                                    } else {
+                                        let mut link = ui.link(name);
+                                        if let Goes::Item(id) = &m.goes
+                                            && let Some(i) = db.rules(self.f.honour).item_at.get(id)
+                                        {
+                                            link = link.on_hover_ui(|ui| self.item_tip(ui, db, &db.rules(self.f.honour).items[*i]));
+                                        }
+                                        if link.clicked() {
+                                            go = Some(m.goes.clone());
+                                        }
                                     }
                                     if !m.note.is_empty() && m.note != m.name {
                                         ui.label(RichText::new(&m.note).size(12.0).color(DIM));

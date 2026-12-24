@@ -235,7 +235,7 @@ impl App {
         });
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            for (name, to) in [("⬅ Previous level", level - 1), ("Next level ➡", level + 1)] {
+            for (name, to) in [("← Previous level", level - 1), ("Next level →", level + 1)] {
                 if ui.add_enabled((1..=12).contains(&to), egui::Button::new(RichText::new(name).size(14.0)).min_size(vec2(130.0, 30.0))).clicked() {
                     (self.plan.level, self.plan.picked) = (to, 0);
                 }

@@ -551,10 +551,10 @@ impl App {
                 ui.label(RichText::new("bg3").strong().size(20.0).color(GOLD));
                 let Some(db) = self.db.take() else { return };
                 ui.add_space(6.0);
-                if ui.add_enabled(!self.back.is_empty(), egui::Button::new("⬅")).on_hover_text("Back (Alt+Left, or the mouse's back button)").clicked() {
+                if ui.add_enabled(!self.back.is_empty(), egui::Button::new("←")).on_hover_text("Back (Alt+Left, or the mouse's back button)").clicked() {
                     self.go_back();
                 }
-                if ui.add_enabled(!self.forward.is_empty(), egui::Button::new("➡")).on_hover_text("Forward (Alt+Right)").clicked() {
+                if ui.add_enabled(!self.forward.is_empty(), egui::Button::new("→")).on_hover_text("Forward (Alt+Right)").clicked() {
                     self.go_forward();
                 }
                 let width = (ui.available_width() - 330.0).clamp(220.0, 520.0);
