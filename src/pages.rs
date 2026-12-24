@@ -632,7 +632,11 @@ impl App {
                             ui.label(source(place));
                         }
                     }
-                    ui.label(RichText::new(spot(place)).color(DIM));
+                    // an empty label would put what follows on top of what's before
+                    let at = spot(place);
+                    if !at.is_empty() {
+                        ui.label(RichText::new(at).color(DIM));
+                    }
                     if let Some((q, v)) = quests.and_then(|q| Some((q, q.scripts.get(&place.script)?))) {
                         ui.label(RichText::new("· likely quest:").color(DIM));
                         for i in v {
@@ -1552,7 +1556,9 @@ impl App {
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(&e.text).strong());
-                    ui.label(RichText::new(paid(e.xp)).size(12.5).color(GOLD));
+                    if e.xp.is_some() {
+                        ui.label(RichText::new(paid(e.xp)).size(12.5).color(GOLD));
+                    }
                 });
                 let s = &q.quests[e.at.0].steps[e.at.1];
                 if e.rewards.is_empty() && s.causes.is_empty() && !q.paths.contains_key(&e.at) {

@@ -741,8 +741,14 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
         used.insert(table.clone());
         put(&mut out, &tables.drops(&table, &mut memo, 0), place);
     }
+    // fixes for old savegames hand out again what's found elsewhere
+    let patch = |f: &str| f.contains("Savegame") || f.contains("Debug");
+    given.sort_by_key(|g| patch(&g.1));
     for (template, file) in given {
         let Some(id) = stats_of(&template) else { continue };
+        if patch(&file) && out.items.contains_key(&id) {
+            continue;
+        }
         let (act, name) = goal(&file);
         out.places.push(Place { how: How::Script, who: name, act, area: String::new(), at: None, event: true, roams: false, script: stem(&file).to_string(), quest: String::new() });
         out.items.entry(id).or_default().push(Find { place: out.places.len() as u32 - 1, chance: Some(1.0), from_level: 0 });

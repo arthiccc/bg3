@@ -332,7 +332,7 @@ pub fn load(paks: &Paks, c: &Common, known_items: &HashSet<String>, tables: &Tab
         about.insert(g, q);
     }
     let by_id: HashMap<String, usize> = out.quests.iter().enumerate().map(|(i, q)| (q.id.clone(), i)).collect();
-    for (file, src) in &sources {
+    for (file, src) in sources.iter().filter(|s| !s.0.contains("Savegame") && !s.0.contains("Debug")) {
         let mut n: HashMap<usize, f64> = HashMap::new();
         for line in src.lines().map(str::trim).filter(|l| !l.starts_with("//") && !l.starts_with("DB_QuestDef_")) {
             for q in line.split('"').skip(1).step_by(2).filter_map(|x| by_id.get(x)) {
