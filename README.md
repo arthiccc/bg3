@@ -1,3 +1,5 @@
+<img src="assets/logo.svg" width="96" alt="">
+
 # bg3
 
 [![download for windows](https://img.shields.io/badge/%E2%AC%87%20download%20for%20windows-ff9f2e?style=for-the-badge)](https://github.com/arthiccc/bg3/releases/latest/download/bg3.exe)

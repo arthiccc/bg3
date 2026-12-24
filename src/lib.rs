@@ -39,8 +39,9 @@ const GOOD: Color32 = Color32::from_rgb(120, 210, 130);
 pub fn run() -> eframe::Result {
     // debug builds only, for screenshots of long pages
     let tall = if cfg!(debug_assertions) { std::env::var("BG3_TALL").ok().and_then(|t| t.parse().ok()) } else { None }.unwrap_or(820.0);
+    let logo = eframe::icon_data::from_png_bytes(include_bytes!("../assets/logo.png")).unwrap_or_default();
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("bg3").with_inner_size([1240.0, tall]).with_min_inner_size([860.0, 520.0]),
+        viewport: egui::ViewportBuilder::default().with_icon(logo).with_title("bg3").with_inner_size([1240.0, tall]).with_min_inner_size([860.0, 520.0]),
         ..Default::default()
     };
     eframe::run_native("bg3", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
