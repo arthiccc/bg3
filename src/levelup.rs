@@ -11,7 +11,7 @@ use crate::pages::{ABILITIES, heading, minmax_name, modifier, rank, spell_rows};
 use crate::{App, DIM, GOLD, GOOD};
 
 const NAMES: [&str; 6] = ["Strength", "Dexterity", "Constitution", "Intelligence", "Wisdom", "Charisma"];
-const EDGE: Color32 = Color32::from_rgb(120, 92, 48);
+pub const EDGE: Color32 = Color32::from_rgb(120, 92, 48);
 
 #[derive(Default, PartialEq, Clone, Copy)]
 enum Part {
@@ -375,7 +375,7 @@ fn tip(ui: &mut Ui, g: &Gain) {
 }
 
 /// A thin gold line that fades out at both ends.
-fn line(ui: &mut Ui) {
+pub fn line(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 17.0), Sense::hover());
     let (c, half) = (rect.center(), rect.width() / 2.0);
     for i in 0..24 {

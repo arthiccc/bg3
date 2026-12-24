@@ -23,7 +23,7 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust). built w
 - **classes:** what all 12 classes and their subclasses get, level by level. feats too
 - **enemies:** hp on every difficulty, resistances, immunities, features
 - **maps:** the game's own maps and pins, w/ waypoints, quest markers, traders, magic items and people. drag, zoom, point at an item to see what it does, click a pin to see what's there. locations on item and quest pages open the map at that spot
-- **quests:** every ending w/ its xp and rewards, and which line gets u there. what to aim for in most act 1 quests, w/ the reason. step by step w/ who to talk to, where, and what to answer. endings stay hidden till u click
+- **quests:** laid out like the game's journal, w/ objectives, a map button and a completed list. every ending w/ its xp and rewards, and which line gets u there. what to aim for in most act 1 quests, w/ the reason. step by step w/ who to talk to, where, and what to answer. endings stay hidden till u click
 - **conversations:** read them in order, w/ who says what, every answer, what it changes, who likes it and by how much, and what happens if u pass or fail the roll
 - **voice lines:** play any recorded line next to its text, or a whole part in a row. english only, straight from ur install
 - **easy to miss:** things on a timer, and the bonus xp stuff the journal never tells u about

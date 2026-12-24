@@ -133,7 +133,10 @@ impl App {
             egui::ScrollArea::both().id_salt((self.f.tab as u8, self.here(db))).auto_shrink(false).show(ui, |ui| {
                 // long text wraps at a readable width
                 ui.set_max_width(ui.available_width().min(if self.f.tab == Tab::Compare { f32::INFINITY } else { 860.0 }));
-                self.pin_button(ui, db);
+                // a quest has it next to its other buttons
+                if self.f.tab != Tab::Quests || self.f.view != View::Quests {
+                    self.pin_corner(ui, db);
+                }
                 match self.f.tab {
                     Tab::Home => self.home_page(ui, db),
                     Tab::Items => self.item_page(ui, db, r),
@@ -152,15 +155,19 @@ impl App {
         });
     }
 
+    /// In the corner of a page, next to the title.
+    fn pin_corner(&mut self, ui: &mut Ui, db: &Db) {
+        let at = egui::Rect::from_min_size(egui::pos2(ui.max_rect().left() + ui.available_width() - 84.0, ui.cursor().top() + 8.0), vec2(80.0, 24.0));
+        let mut corner = ui.new_child(egui::UiBuilder::new().max_rect(at).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        self.pin_button(&mut corner, db);
+    }
+
     /// Keeps the open page on the start page.
-    fn pin_button(&mut self, ui: &mut Ui, db: &Db) {
+    pub fn pin_button(&mut self, ui: &mut Ui, db: &Db) {
         let Some(key) = self.here(db).filter(|k| home::describe(db, db.rules(self.f.honour), k).is_some()) else { return };
         let on = self.pins.contains(&key);
-        // in the corner, next to the title
-        let at = egui::Rect::from_min_size(egui::pos2(ui.max_rect().left() + ui.available_width() - 84.0, ui.cursor().top() + 8.0), vec2(80.0, 24.0));
         let b = egui::Button::selectable(on, if on { "★ Pinned" } else { "☆ Pin" });
-        let mut corner = ui.new_child(egui::UiBuilder::new().max_rect(at).layout(egui::Layout::right_to_left(egui::Align::Center)));
-        if corner.add(b).on_hover_text(if on { "Take it off the start page" } else { "Keep it on the start page" }).clicked() {
+        if ui.add(b).on_hover_text(if on { "Take it off the start page" } else { "Keep it on the start page" }).clicked() {
             if on {
                 self.pins.retain(|p| *p != key);
             } else {
@@ -519,6 +526,15 @@ impl App {
             }
         });
         ui.separator();
+        if self.f.tab == Tab::Quests
+            && self.f.view == View::Quests
+            && self.f.query.trim().is_empty()
+            && !self.rows.is_empty()
+            && let Some(q) = &db.quests
+        {
+            self.quest_log(ui, q);
+            return;
+        }
         let waiting = self.finding.is_some() && ((self.f.tab == Tab::Quests && db.quests.is_none()) || (self.f.tab == Tab::Maps && db.places.is_none()));
         if self.rows.is_empty() && !waiting {
             ui.add_space(10.0);
@@ -770,7 +786,7 @@ impl App {
         });
     }
 
-    fn id_line(ui: &mut Ui, id: &str) {
+    pub fn id_line(ui: &mut Ui, id: &str) {
         ui.add_space(12.0);
         ui.label(RichText::new(format!("Internal name: {id}")).small().color(DIM));
     }
@@ -1610,7 +1626,7 @@ impl App {
     }
 }
 
-const SEVERAL: &str = "Several acts";
+pub const SEVERAL: &str = "Several acts";
 const BAD: Color32 = Color32::from_rgb(235, 120, 105);
 
 fn approval(ui: &mut Ui, o: &Outcome) {
@@ -1646,11 +1662,6 @@ fn paid(xp: Option<(i32, i32)>) -> String {
 
 impl App {
     /// A part that stays shut until it's clicked, unless spoilers are on.
-    fn secret(&self, ui: &mut Ui, title: &str, id: &str, body: impl FnOnce(&mut Ui)) {
-        ui.add_space(8.0);
-        egui::CollapsingHeader::new(RichText::new(title).strong().size(15.0).color(GOLD)).id_salt((title, id, self.spoilers)).default_open(self.spoilers).show(ui, body);
-    }
-
     fn quest_tab(&mut self, ui: &mut Ui, db: &Db) {
         let Some(q) = &db.quests else {
             ui.add_space(20.0);
@@ -1671,7 +1682,7 @@ impl App {
         }
     }
 
-    fn talk_link(&mut self, ui: &mut Ui, q: &Quests, t: usize) {
+    pub fn talk_link(&mut self, ui: &mut Ui, q: &Quests, t: usize) {
         let talk = &q.talks[t];
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
@@ -1719,7 +1730,7 @@ impl App {
         });
     }
 
-    fn sound_bar(&mut self, ui: &mut Ui) {
+    pub fn sound_bar(&mut self, ui: &mut Ui) {
         let Some(v) = &mut self.voice else {
             let text = match &self.no_voice {
                 Some(e) => format!("No voice lines: {e}"),
@@ -1845,7 +1856,7 @@ impl App {
         }
     }
 
-    fn step(&mut self, ui: &mut Ui, db: &Db, q: &Quests, at: (usize, usize), best: bool) {
+    pub fn step(&mut self, ui: &mut Ui, db: &Db, q: &Quests, at: (usize, usize), best: bool) {
         let s = &q.quests[at.0].steps[at.1];
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
@@ -1860,127 +1871,9 @@ impl App {
         .response
         .on_hover_text(if s.note.is_empty() { &s.id } else { &s.note });
         ui.indent(("step", at), |ui| {
-            if !s.goal.is_empty() && !s.closes {
-                ui.label(RichText::new(format!("To do: {}", s.goal)).color(GOLD));
-            }
             self.rewards(ui, db, &s.rewards);
             self.ways(ui, q, at);
         });
-    }
-
-    fn quest_page(&mut self, ui: &mut Ui, db: &Db, q: &Quests) {
-        let Some(n) = self.open.quest.as_ref().and_then(|id| q.quest(id)) else {
-            self.nothing(ui, db, "a quest");
-            ui.label(RichText::new("Gold ones have a recommended ending. That's act 1 for now").color(DIM));
-            return;
-        };
-        let x = &q.quests[n];
-        let id = x.id.as_str();
-        let under = [if x.act.is_empty() { SEVERAL } else { x.act }, x.group.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
-        self.title(ui, db, &x.title, "", Color32::WHITE, &under);
-        if let Some(p) = q.quest(&x.parent) {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Part of").color(DIM));
-                if ui.link(&q.quests[p].title).clicked() {
-                    self.visit(Tab::Quests, |o| o.quest = Some(q.quests[p].id.clone()));
-                }
-            });
-        }
-        self.sound_bar(ui);
-        let real = |s: &&quests::Step| !s.text.is_empty() || !s.note.is_empty();
-        let timers: Vec<&str> = advice::TIMERS.iter().filter(|t| t.1 == id).map(|t| t.2).collect();
-        if !timers.is_empty() || x.steps.iter().any(|s| s.missed && s.closes) {
-            heading(ui, "Don't miss it");
-            for t in &timers {
-                ui.label(RichText::new(format!("• {t}")).color(Color32::from_rgb(240, 190, 110)));
-            }
-            if timers.is_empty() {
-                ui.label("• Closes for good when you leave the act or the story moves on");
-            }
-        }
-
-        if let Some(p) = &db.places {
-            let mut seen: Vec<&str> = vec![];
-            for (m, map) in p.maps.iter().enumerate() {
-                for (text, _, at) in map.quests.iter().filter(|x| x.1 == id && !x.0.is_empty() && !x.0.contains("%%%")) {
-                    if seen.contains(&text.as_str()) {
-                        continue;
-                    }
-                    if seen.is_empty() {
-                        heading(ui, "On the map");
-                    }
-                    seen.push(text);
-                    ui.horizontal(|ui| {
-                        if ui.link(text).on_hover_text("Show on the map").clicked() {
-                            self.visit(Tab::Maps, |o| (o.map, o.spot) = (m, Some((at[0] as i32, at[1] as i32))));
-                        }
-                        ui.label(RichText::new(&map.name).size(12.5).color(DIM));
-                    });
-                }
-            }
-        }
-        let tip = advice::advice(id);
-        if let Some(a) = tip {
-            self.secret(ui, "What to aim for", id, |ui| {
-                for b in a.best {
-                    if let Some(s) = x.steps.iter().find(|s| s.id == *b) {
-                        ui.label(RichText::new(&s.text).strong().color(GOOD));
-                    }
-                }
-                ui.label(a.why);
-                ui.add_space(4.0);
-                for h in a.how {
-                    ui.label(format!("• {h}"));
-                }
-                if !a.other.is_empty() {
-                    ui.add_space(4.0);
-                    ui.label(RichText::new(format!("The other way: {}", a.other)).color(DIM));
-                }
-            });
-        }
-
-        // links inside change the app, so these are worked out first
-        let best = |s: &quests::Step| tip.is_some_and(|a| a.best.contains(&s.id.as_str()));
-        let mut ends: Vec<usize> = (0..x.steps.len()).filter(|i| (x.steps[*i].closes || best(&x.steps[*i])) && !x.steps[*i].missed && real(&&x.steps[*i])).collect();
-        ends.sort_by_key(|i| (!best(&x.steps[*i]), std::cmp::Reverse(x.steps[*i].xp.map_or(0, |v| v.1)), x.steps[*i].rewards.is_empty()));
-        let part = |app: &mut App, ui: &mut Ui, title: String, v: &[usize]| {
-            if v.is_empty() {
-                return;
-            }
-            ui.add_space(8.0);
-            let open = app.spoilers;
-            egui::CollapsingHeader::new(RichText::new(title.as_str()).strong().size(15.0).color(GOLD)).id_salt((id, title.split(' ').next(), open)).default_open(open).show(ui, |ui| {
-                for i in v {
-                    app.step(ui, db, q, (n, *i), best(&x.steps[*i]));
-                }
-            });
-        };
-        let mut along: Vec<usize> = (0..x.steps.len()).filter(|i| !x.steps[*i].closes && !ends.contains(i) && real(&&x.steps[*i])).collect();
-        along.sort_by_key(|i| x.steps[*i].order);
-        part(self, ui, format!("Step by step ({})", along.len()), &along);
-        part(self, ui, format!("Ways it can end ({})", ends.len()), &ends);
-        let lost: Vec<usize> = (0..x.steps.len()).filter(|i| x.steps[*i].closes && x.steps[*i].missed && real(&&x.steps[*i])).collect();
-        part(self, ui, format!("If you leave it ({})", lost.len()), &lost);
-
-        let subs: Vec<usize> = (0..q.quests.len()).filter(|i| q.quests[*i].parent == x.id && !q.quests[*i].title.is_empty()).collect();
-        if !subs.is_empty() {
-            heading(ui, "Parts of this quest");
-            for i in subs {
-                if ui.link(&q.quests[i].title).clicked() {
-                    self.visit(Tab::Quests, |o| o.quest = Some(q.quests[i].id.clone()));
-                }
-            }
-        }
-        let mut talks: Vec<usize> = (0..x.steps.len()).filter_map(|s| q.paths.get(&(n, s))).flatten().map(|p| p.0).collect();
-        talks.sort();
-        talks.dedup();
-        if !talks.is_empty() {
-            heading(ui, "Conversations that decide it");
-            for t in talks {
-                self.talk_link(ui, q, t);
-            }
-        }
-        Self::id_line(ui, id);
     }
 
     /// What an answer leads to. `number` gives the shown number of a part.

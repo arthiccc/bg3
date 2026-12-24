@@ -8,6 +8,7 @@ mod db;
 mod essentials;
 mod fuzzy;
 mod home;
+mod journal;
 mod levelup;
 mod mapview;
 mod minmax;
@@ -235,6 +236,11 @@ struct App {
     /// essentials that are ticked off
     have: std::collections::BTreeSet<String>,
     only_missing: bool,
+    /// quests marked as completed, and headings of the quest list that are folded
+    done: std::collections::BTreeSet<String>,
+    closed: std::collections::BTreeSet<String>,
+    /// the part of a quest's page that's showing
+    quest_part: (String, journal::Part),
     /// conversations also show answers that change nothing
     every_answer: bool,
 }
@@ -322,6 +328,9 @@ impl App {
             every_answer: false,
             have: cc.storage.and_then(|s| s.get_string("have")).map(|s| s.lines().map(String::from).collect()).unwrap_or_default(),
             only_missing: true,
+            done: lines("done").into_iter().collect(),
+            closed: lines("closed").into_iter().collect(),
+            quest_part: Default::default(),
             spoilers: cc.storage.and_then(|s| s.get_string("spoilers")).is_some_and(|s| s == "1"),
         };
         if !app.path.is_empty() {
@@ -611,7 +620,7 @@ impl eframe::App for App {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         storage.set_string("path", self.path.clone());
         storage.set_string("have", self.have.iter().cloned().collect::<Vec<_>>().join("\n"));
-        for (k, v) in [("pins", self.pins.join("\n")), ("recent", self.recent.join("\n")), ("act", self.act.into()), ("zoom", self.zoom.to_string()), ("honour", if self.f.honour { "1" } else { "0" }.into())] {
+        for (k, v) in [("pins", self.pins.join("\n")), ("recent", self.recent.join("\n")), ("done", self.done.iter().cloned().collect::<Vec<_>>().join("\n")), ("closed", self.closed.iter().cloned().collect::<Vec<_>>().join("\n")), ("act", self.act.into()), ("zoom", self.zoom.to_string()), ("honour", if self.f.honour { "1" } else { "0" }.into())] {
             storage.set_string(k, v);
         }
         storage.set_string("volume", self.volume.to_string());

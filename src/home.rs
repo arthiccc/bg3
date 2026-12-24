@@ -110,7 +110,7 @@ pub const TEXT: u32 = 20;
 pub fn rank(name: Option<u32>, text: Option<u32>) -> Option<u32> {
     match (name, text.map(|t| TEXT + t)) {
         (Some(n), _) if n < 5 => Some(n),
-        (Some(n), None) => Some(n),
+        (Some(_), None) => Some(TEXT + 4),
         (Some(_), Some(t)) => Some(t.min(TEXT + 4)),
         (None, t) => t,
     }
