@@ -4,10 +4,13 @@
 //! A page is written down as a key like "Items/WPN_Longsword", which still means
 //! the same thing after a restart or a game update.
 
+use std::sync::Arc;
+
 use eframe::egui::{self, Color32, Key, Modifiers, RichText, Ui, vec2};
 
 use crate::builds::BUILDS;
 use crate::db::{Db, Rarity, Rules};
+use crate::fuzzy::Index;
 use crate::pages::{kind_of, rarity_color};
 use crate::places::Places;
 use crate::{App, DIM, GOLD, Kind, Tab, View, essentials, search};
@@ -91,16 +94,40 @@ pub fn describe(db: &Db, r: &Rules, key: &str) -> Option<Card> {
     }
 }
 
-/// Keys whose name fits, best first.
-pub fn find(db: &Db, r: &Rules, query: &str) -> Vec<String> {
+/// Something the search over everything found.
+pub struct Hit {
+    pub key: String,
+    /// the text that fits, when it isn't the name: cut to fit, and in full
+    pub note: String,
+    pub line: String,
+}
+
+/// Scores from here on are for matches in the text.
+pub const TEXT: u32 = 20;
+
+/// Lower is better: names, then texts. A guess at a name's typo comes after the
+/// same words found as they're written.
+pub fn rank(name: Option<u32>, text: Option<u32>) -> Option<u32> {
+    match (name, text.map(|t| TEXT + t)) {
+        (Some(n), _) if n < 5 => Some(n),
+        (Some(n), None) => Some(n),
+        (Some(_), Some(t)) => Some(t.min(TEXT + 4)),
+        (None, t) => t,
+    }
+}
+
+/// Everything that fits, best first. `texts` are searched by what's in them.
+pub fn find(db: &Db, r: &Rules, query: &str, texts: &[(Tab, View, Arc<Index>)], spoilers: bool) -> Vec<Hit> {
     if query.trim().is_empty() {
         return vec![];
     }
     // (how well it fits, what people look for most, name length)
-    let mut v: Vec<((u32, u8, usize), String, String)> = vec![];
+    let mut v: Vec<((u32, u8, usize), String, Hit)> = vec![];
     let mut add = |name: &str, order: u8, key: &dyn Fn() -> String| {
         if let Some(s) = search::score(query, name, "") {
-            v.push(((s, order, name.len()), name.to_string(), key()));
+            // a guess at a name comes after the same words found in a text
+            let s = if s < 5 { s } else { TEXT + 4 };
+            v.push(((s, order, name.len()), name.to_string(), Hit { key: key(), note: String::new(), line: String::new() }));
         }
     };
     for i in r.items.iter().filter(|i| !i.spare) {
@@ -150,18 +177,41 @@ pub fn find(db: &Db, r: &Rules, query: &str) -> Vec<String> {
     for c in r.creatures.iter().filter(|c| !c.unnamed) {
         add(&c.name, 6, &|| format!("Creatures/{}/{}", c.id, c.name));
     }
-    v.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-    // guesses at typos only when nothing fits properly
-    if v.first().is_some_and(|x| x.0.0 < 5) {
+    // guesses at typos only when no name fits properly
+    if v.iter().any(|x| x.0.0 < 5) {
         v.retain(|x| x.0.0 < 5);
     }
+    for (order, (tab, view, index)) in texts.iter().enumerate() {
+        let known: std::collections::HashSet<String> = v.iter().map(|x| x.2.key.clone()).collect();
+        let fits = index.find(query).into_iter().filter_map(|h| Some((key_of(db, r, *tab, *view, h.doc)?, h))).filter(|x| !known.contains(&x.0));
+        // so one kind doesn't bury the others
+        for (key, h) in fits.take(15) {
+            let hide = *tab == Tab::Quests && *view == View::Quests && !spoilers;
+            let (note, line) = if hide { ("found in its journal entries".into(), String::new()) } else { (index.excerpt(&h), index.line(&h).to_string()) };
+            v.push(((TEXT + h.cost, order as u8, 0), note.clone(), Hit { key, note, line }));
+        }
+    }
+    v.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     // the same thing shows up many times: guards, copies of a spell, one conversation per mood
     let mut had = std::collections::HashSet::new();
     v.into_iter()
-        .filter(|(_, name, k)| had.insert((k.split('/').next().unwrap_or_default().to_string(), name.clone())))
+        .filter(|(s, name, h)| s.0 >= TEXT || had.insert((h.key.split('/').next().unwrap_or_default().to_string(), name.clone())))
         .map(|x| x.2)
         .take(60)
         .collect()
+}
+
+/// The key of a row of a tab's list. None for ones the lists leave out.
+fn key_of(db: &Db, r: &Rules, tab: Tab, view: View, n: usize) -> Option<String> {
+    Some(match (tab, view) {
+        (Tab::Items, _) => format!("Items/{}", r.items.get(n).filter(|i| !i.spare)?.id),
+        (Tab::Spells, _) => format!("Spells/{}", r.spells.get(n).filter(|s| !s.classes.is_empty())?.id),
+        (Tab::Feats, _) => format!("Feats/{}", db.feats.get(n)?.name),
+        (Tab::Quests, View::Quests) => format!("Quests/{}", db.quests.as_ref()?.quests.get(n).filter(|x| !x.title.is_empty() && !x.id.starts_with("HIDDEN") && !x.steps.is_empty())?.id),
+        (Tab::Quests, View::Talks) => format!("Talks/{}", db.quests.as_ref()?.talks.get(n)?.id),
+        (Tab::Quests, View::Missable) => db.quests.as_ref()?.areas().get(n).map(|a| format!("Missable/{}/{}", a.0, a.1))?,
+        _ => return None,
+    })
 }
 
 impl App {
@@ -280,6 +330,14 @@ impl App {
         }
     }
 
+    fn texts(&mut self, db: &Db) -> Vec<(Tab, View, Arc<Index>)> {
+        let r = db.rules(self.f.honour);
+        [(Tab::Quests, View::Quests), (Tab::Quests, View::Missable), (Tab::Items, View::Quests), (Tab::Spells, View::Quests), (Tab::Feats, View::Quests), (Tab::Quests, View::Talks)]
+            .into_iter()
+            .filter_map(|(t, v)| Some((t, v, self.index(db, r, t, v)?)))
+            .collect()
+    }
+
     /// The box at the top that looks through everything.
     pub fn search_box(&mut self, ui: &mut Ui, db: &Db, width: f32) {
         let id = egui::Id::unique("find everything");
@@ -305,7 +363,8 @@ impl App {
         }
         let asked = (self.query.clone(), self.f.honour, self.f.places, self.f.quests);
         if self.hits.0 != asked {
-            self.hits = (asked, find(db, db.rules(self.f.honour), &self.query));
+            let texts = self.texts(db);
+            self.hits = (asked, find(db, db.rules(self.f.honour), &self.query, &texts, self.spoilers));
             self.hit = 0;
         }
         // a click on a result takes the focus away before it counts
@@ -318,39 +377,41 @@ impl App {
         if step != 0 && n > 0 {
             self.hit = (self.hit as i32 + step).rem_euclid(n as i32) as usize;
         }
-        let mut pick = if enter { self.hits.1.get(self.hit).cloned() } else { None };
+        let mut pick = enter.then_some(self.hit);
         let r = db.rules(self.f.honour);
         let shown = egui::Area::new(egui::Id::unique("hits")).order(egui::Order::Foreground).fixed_pos(edit.rect.left_bottom() + vec2(0.0, 4.0)).constrain(true).show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_width(width.max(380.0));
                 if n == 0 {
-                    ui.label(RichText::new(if self.finding.is_some() { "Nothing yet. Still reading the game files" } else { "Nothing by that name" }).color(DIM));
+                    ui.label(RichText::new(if self.finding.is_some() { "Nothing yet. Still reading the game files" } else { "Nothing found" }).color(DIM));
                 }
                 egui::ScrollArea::vertical().max_height(430.0).min_scrolled_height(430.0).show(ui, |ui| {
-                    for (i, k) in self.hits.1.iter().enumerate() {
-                        let Some(c) = describe(db, r, k) else { continue };
-                        let hit = self.card_row(ui, db, &c, i == self.hit);
+                    for (i, h) in self.hits.1.iter().enumerate() {
+                        let Some(c) = describe(db, r, &h.key) else { continue };
+                        let hit = self.card_row(ui, db, &c, &h.note, i == self.hit);
                         if i == self.hit && step != 0 {
                             hit.scroll_to_me(None);
                         }
                         if hit.clicked() {
-                            pick = Some(k.clone());
+                            pick = Some(i);
                         }
                     }
                 });
             });
         });
         self.hits_rect = shown.response.rect;
-        if let Some(k) = pick {
+        if let Some(h) = pick.filter(|i| *i < n).map(|i| self.hits.1.swap_remove(i)) {
+            self.hits = Default::default();
             self.query.clear();
             self.hits_open = false;
             ui.memory_mut(|m| m.surrender_focus(id));
-            self.go(db, &k);
+            self.go(db, &h.key);
+            self.seek = Some((h.line, false)).filter(|s| !s.0.is_empty());
         }
     }
 
-    fn card_row(&self, ui: &mut Ui, db: &Db, c: &Card, on: bool) -> egui::Response {
-        let (rect, hit) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), egui::Sense::click());
+    fn card_row(&self, ui: &mut Ui, db: &Db, c: &Card, found: &str, on: bool) -> egui::Response {
+        let (rect, hit) = ui.allocate_exact_size(vec2(ui.available_width(), if found.is_empty() { 28.0 } else { 40.0 }), egui::Sense::click());
         if on || hit.hovered() {
             let v = ui.visuals();
             ui.painter().rect_filled(rect, 4.0, if on { v.selection.bg_fill } else { v.widgets.hovered.weak_bg_fill });
@@ -360,7 +421,17 @@ impl App {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add(egui::Label::new(RichText::new(&c.note).small().color(DIM)).selectable(false));
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.add(egui::Label::new(RichText::new(&c.name).color(c.color)).truncate().selectable(false));
+                let name = egui::Label::new(RichText::new(&c.name).color(c.color)).truncate().selectable(false);
+                if found.is_empty() {
+                    ui.add(name);
+                    return;
+                }
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.add_space(3.0);
+                    ui.add(name);
+                    ui.add(egui::Label::new(RichText::new(found).size(11.5).color(DIM)).truncate().selectable(false));
+                });
             });
         });
         hit.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -372,7 +443,7 @@ impl App {
         let mut pick = None;
         for k in keys {
             if let Some(c) = describe(db, r, k)
-                && self.card_row(ui, db, &c, false).clicked()
+                && self.card_row(ui, db, &c, "", false).clicked()
             {
                 pick = Some(k.clone());
             }
@@ -482,15 +553,38 @@ mod tests {
         let Ok(path) = std::env::var("BG3_PATH") else { return };
         let db = Db::load(std::path::Path::new(&path)).unwrap();
         let r = db.rules(false);
-        let first = |q: &str| find(&db, r, q).first().and_then(|k| describe(&db, r, k)).map(|c| c.name).unwrap_or_default();
+        let first = |q: &str| find(&db, r, q, &[], false).first().and_then(|h| describe(&db, r, &h.key)).map(|c| c.name).unwrap_or_default();
         assert_eq!(first("fireball"), "Fireball");
         assert_eq!(first("firebal"), "Fireball");
         assert_eq!(first("giantslayer"), "Balduran's Giantslayer");
         assert_eq!(first("battle master"), "Battle Master");
         assert_eq!(first("great weapon master"), "Great Weapon Master");
-        assert!(find(&db, r, " ").is_empty());
+        assert!(find(&db, r, " ", &[], false).is_empty());
         // every result can be shown, and none is listed twice
-        let all = find(&db, r, "a");
-        assert!(all.len() > 20 && all.iter().all(|k| describe(&db, r, k).is_some()));
+        let all = find(&db, r, "a", &[], false);
+        assert!(all.len() > 20 && all.iter().all(|h| describe(&db, r, &h.key).is_some()));
+    }
+
+    /// A line of dialogue by a sloppy quote, from the search over everything.
+    #[test]
+    fn finds_lines() {
+        let Ok(path) = std::env::var("BG3_PATH") else { return };
+        let path = std::path::Path::new(&path);
+        let mut db = Db::load(path).unwrap();
+        let ids = db.normal.items.iter().map(|i| i.id.clone()).collect();
+        let (_, rest) = crate::places::load(path, &db.common, &db.normal).unwrap();
+        let mut q = crate::quests::load(&rest.paks, &db.common, &ids, &rest.tables, &rest.names);
+        q.make_index();
+        let texts = [(Tab::Quests, View::Quests, q.index[0].clone()), (Tab::Quests, View::Missable, q.index[2].clone()), (Tab::Quests, View::Talks, q.index[1].clone())];
+        db.quests = Some(q);
+        for (typed, line) in [("frendly face you havent the looks", "friendly face"), ("trust me i wont fail you", "Trust me. I won't fail you"), ("not a chanse hes ours", "Not a chance! He's ours!")] {
+            let t = std::time::Instant::now();
+            let all = find(&db, &db.normal, typed, &texts, false);
+            println!("{typed}: {} in {:?}", all.len(), t.elapsed());
+            assert!(all.iter().take(5).any(|h| h.line.contains(line)), "{typed}: {:?}", all.iter().take(5).map(|h| &h.line).collect::<Vec<_>>());
+        }
+        // endings stay hidden unless spoilers are on
+        let hidden = find(&db, &db.normal, "barcus windmill", &texts, false);
+        assert!(hidden.iter().filter(|h| h.key.starts_with("Quests/")).all(|h| h.line.is_empty()));
     }
 }

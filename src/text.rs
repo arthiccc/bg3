@@ -191,6 +191,7 @@ pub fn boost(s: &str, maps: &LevelMaps) -> Option<String> {
     let w = |i: usize| words(arg(i));
     Some(match name {
         "Tag" | "HiddenDuringCinematic" | "ActiveCharacterLight" | "Attribute" | "BlockRegainHP" => return None,
+        "CriticalHit" if (arg(0), arg(1), arg(2)) == ("AttackTarget", "Success", "Never") => "Attackers can't land critical hits on you".into(),
         "AC" => format!("{} AC", plus(0)),
         "Resistance" => format!("{} to {} damage", w(1), w(0)),
         "RollBonus" => match (arg(0), arg(1)) {

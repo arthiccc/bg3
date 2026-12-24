@@ -2,9 +2,11 @@
 //! dialogue files and the story scripts.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::advice;
 use crate::db::{Common, MODULES};
+use crate::fuzzy::Index;
 use crate::pak::Paks;
 use crate::places::{Drops, Person, Tables, guids, stem};
 use crate::text;
@@ -47,6 +49,13 @@ pub struct Said {
     pub text: String,
     /// to find its recording
     pub line: crate::voice::Line,
+}
+
+impl Said {
+    /// "Volo: You there!"
+    pub fn shown(&self) -> String {
+        format!("{}: {}", if self.who.is_empty() { "They" } else { &self.who }, self.text)
+    }
 }
 
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -151,9 +160,46 @@ pub struct Quests {
     /// script -> the one or two quests it's most about
     pub scripts: HashMap<String, Vec<usize>>,
     pub warnings: Vec<String>,
+    /// to search quests, conversations and areas by what's in them
+    pub index: [Arc<Index>; 3],
 }
 
 impl Quests {
+    pub fn make_index(&mut self) {
+        let mut x = [Index::default(), Index::default(), Index::default()];
+        let mut had = HashSet::new();
+        for (n, q) in self.quests.iter().enumerate() {
+            x[0].add(n, &q.title);
+            for s in &q.steps {
+                for t in [&s.text, &s.goal] {
+                    if had.insert((n, t.as_str())) {
+                        x[0].add(n, t);
+                    }
+                }
+            }
+        }
+        for (n, t) in self.talks.iter().enumerate() {
+            let mut had = HashSet::new();
+            let mut add = |s: String| {
+                if had.insert(s.clone()) {
+                    x[1].add(n, &s);
+                }
+            };
+            add(t.title.clone());
+            t.parts.iter().flat_map(|p| &p.scene).for_each(|s| add(s.shown()));
+            for c in &t.choices {
+                add(format!("You: {}", c.say));
+                c.good.replies.iter().chain(&c.bad.replies).for_each(|s| add(s.shown()));
+            }
+        }
+        for (n, (act, area)) in self.areas().iter().enumerate() {
+            x[2].add(n, area);
+            self.extras.iter().filter(|e| e.act == *act && e.region == *area).for_each(|e| x[2].add(n, &e.text));
+            crate::advice::TIMERS.iter().filter(|t| region(t.0) == (area.as_str(), *act)).for_each(|t| x[2].add(n, t.2));
+        }
+        self.index = x.map(Arc::new);
+    }
+
     /// Text ids of every line shown.
     pub fn lines(&self) -> HashSet<String> {
         let replies = self.talks.iter().flat_map(|t| &t.choices).flat_map(|c| c.good.replies.iter().chain(&c.bad.replies));

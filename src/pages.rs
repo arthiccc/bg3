@@ -1,5 +1,8 @@
 //! The list on the left and the page on the right, for every tab.
 
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
 use eframe::egui::{self, Color32, RichText, Ui, vec2};
 
 use crate::builds::{BUILDS, Build};
@@ -8,12 +11,12 @@ use crate::db::{Class, Creature, Db, Item, Level, Rarity, Rules, Spell};
 use crate::minmax::{self, Damage, Split, Style};
 use crate::places::{Seller, Find, How, Place, Places};
 use crate::quests::{self, ACTS, Outcome, Quests, region};
-use crate::{App, DIM, GOLD, GOOD, Kind, Sort, Tab, View, advice, essentials, home, search, text};
+use crate::{App, DIM, GOLD, GOOD, Kind, Sort, Tab, View, advice, essentials, fuzzy, home, search, text};
 
 /// The min-max tables of the open build. Kept, since they go through every weapon.
 pub struct Ranks {
-    build: usize,
-    ac: i32,
+    pub build: usize,
+    pub ac: i32,
     /// per act: (item id, damage at level 12)
     weapons: Vec<Vec<(String, Damage)>>,
     /// (level, weapon, damage) along the way
@@ -24,7 +27,7 @@ pub struct Ranks {
     spells: Vec<(String, u32, f64)>,
 }
 
-fn rank(db: &Db, p: Option<&Places>, n: usize, ac: i32) -> Ranks {
+pub fn rank(db: &Db, p: Option<&Places>, n: usize, ac: i32) -> Ranks {
     let b = &BUILDS[n];
     let end = b.split(12);
     let mut out = Ranks { build: n, ac, weapons: vec![], levels: vec![], splits: vec![], place: 0, spells: vec![] };
@@ -53,7 +56,9 @@ fn rank(db: &Db, p: Option<&Places>, n: usize, ac: i32) -> Ranks {
 }
 
 const ICON: f32 = 28.0;
-const ABILITIES: [&str; 6] = ["STR", "DEX", "CON", "INT", "WIS", "CHA"];
+/// Behind a line that was searched for.
+const FOUND: Color32 = Color32::from_rgb(110, 80, 30);
+pub const ABILITIES: [&str; 6] = ["STR", "DEX", "CON", "INT", "WIS", "CHA"];
 
 pub fn rarity_color(r: Rarity) -> Color32 {
     match r {
@@ -72,7 +77,7 @@ fn average(i: &Item) -> f64 {
     text::average(&w.damage).unwrap_or(0.0) + w.enchantment as f64 + extra
 }
 
-fn heading(ui: &mut Ui, s: &str) {
+pub fn heading(ui: &mut Ui, s: &str) {
     ui.add_space(12.0);
     ui.label(RichText::new(s).strong().size(15.0).color(GOLD));
 }
@@ -97,7 +102,7 @@ fn level_name(l: u32) -> String {
     if l == 0 { "Cantrip".into() } else { format!("Level {l}") }
 }
 
-fn modifier(score: i32) -> i32 {
+pub fn modifier(score: i32) -> i32 {
     (score - 10).div_euclid(2)
 }
 
@@ -193,7 +198,7 @@ impl App {
         ui.add(egui::TextEdit::singleline(&mut self.f.query).id(egui::Id::unique("filter")).hint_text(match self.f.tab {
             Tab::Items => "Filter by name, effect, trader or area",
             Tab::Maps => "Filter maps and waypoints",
-            Tab::Quests => "Filter by title, person or line",
+            Tab::Quests => "Search titles and every line, typos are ok",
             Tab::Spells | Tab::Feats => "Filter by name or effect",
             _ => "Filter this list",
         }).desired_width(f32::INFINITY));
@@ -301,21 +306,86 @@ impl App {
         }
     }
 
+    /// The texts of a tab's list, put together the first time they're searched.
+    pub fn index(&mut self, db: &Db, r: &Rules, tab: Tab, view: View) -> Option<Arc<fuzzy::Index>> {
+        if tab == Tab::Quests {
+            return db.quests.as_ref().map(|q| q.index[view as usize].clone());
+        }
+        if matches!(tab, Tab::Home | Tab::Compare | Tab::Creatures) {
+            return None;
+        }
+        let key = (tab as u8, self.f.honour, db.places.is_some());
+        if let Some(x) = self.index.get(&key) {
+            return Some(x.clone());
+        }
+        let mut x = fuzzy::Index::default();
+        let effect = |id: &String| db.passive(r, id).map(|p| format!("{}: {}", p.name, p.text));
+        match tab {
+            Tab::Items => {
+                for (n, i) in r.items.iter().enumerate() {
+                    x.add(n, &i.name);
+                    x.add(n, &i.text);
+                    i.uses.iter().for_each(|u| x.add(n, &u.1));
+                    i.boosts.iter().cloned().chain(i.passives.iter().filter_map(effect)).for_each(|t| x.add(n, &t));
+                    if let Some(p) = &db.places {
+                        sources(p, &i.id).lines().collect::<HashSet<_>>().into_iter().for_each(|t| x.add(n, t));
+                    }
+                }
+            }
+            Tab::Spells => {
+                for (n, s) in r.spells.iter().enumerate() {
+                    x.add(n, &s.name);
+                    x.add(n, &s.text);
+                }
+            }
+            Tab::Classes => {
+                for (n, c) in db.classes.iter().enumerate() {
+                    x.add(n, &c.name);
+                    c.subclasses.iter().for_each(|s| x.add(n, &s.name));
+                }
+            }
+            Tab::Feats => {
+                for (n, f) in db.feats.iter().enumerate() {
+                    x.add(n, &f.name);
+                    x.add(n, &f.text);
+                }
+            }
+            Tab::Maps => {
+                for (n, m) in db.places.iter().flat_map(|p| p.maps.iter().enumerate()) {
+                    x.add(n, &m.name);
+                    m.waypoints.iter().for_each(|w| x.add(n, &w.0));
+                }
+            }
+            Tab::Builds => {
+                for (n, b) in BUILDS.iter().enumerate() {
+                    x.add(n, b.who);
+                    x.add(n, b.title);
+                    b.steps.iter().for_each(|s| x.add(n, &format!("{} {}", s.0, s.1)));
+                }
+            }
+            Tab::Essentials => {
+                for n in 0..essentials::pages() {
+                    x.add(n, &essentials::page(n).0);
+                    essentials::GROUPS.get(n).into_iter().flat_map(|g| g.needs).for_each(|i| x.add(n, i.item));
+                }
+            }
+            _ => {}
+        }
+        let x = Arc::new(x);
+        self.index.insert(key, x.clone());
+        Some(x)
+    }
+
     fn make_rows(&mut self, db: &Db, r: &Rules) {
         if self.made.as_ref() == Some(&self.f) {
             return;
         }
+        let index = self.index(db, r, self.f.tab, self.f.view);
         let f = &self.f;
         let q = f.query.trim().to_lowercase();
-        // names first, then things whose effect mentions it
-        let score = |name: &str, id: &str, texts: &dyn Fn() -> String| match search::score(&f.query, name, id) {
-            Some(s) => Some(s),
-            None if q.len() >= 3 && texts().to_lowercase().contains(&q) => Some(20),
-            None => None,
-        };
-        let effect = |passives: &[String]| {
-            passives.iter().filter_map(|p| db.passive(r, p)).map(|p| format!("{} {}\n", p.name, p.text)).collect::<String>()
-        };
+        let hits: HashMap<usize, fuzzy::Hit> = index.as_ref().map(|x| x.find(&q)).unwrap_or_default().into_iter().map(|h| (h.doc, h)).collect();
+        // names first, then things with it in their text
+        let score = |name: &str, id: &str, n: usize| home::rank(search::score(&f.query, name, id), hits.get(&n).map(|h| h.cost));
         let mut v: Vec<(u32, usize)> = match f.tab {
             Tab::Items => r
                 .items
@@ -323,7 +393,7 @@ impl App {
                 .enumerate()
                 .filter(|(_, i)| (f.kind == Kind::All || kind_of(i) == f.kind) && (f.group.is_empty() || i.group == f.group) && f.rarity.is_none_or(|x| x == i.rarity) && (f.spare || !i.spare))
                 .filter(|(_, i)| f.act.is_empty() || db.places.as_ref().is_some_and(|p| p.sure(&i.id).any(|x| x.act == f.act)))
-                .filter_map(|(n, i)| Some((score(&i.name, &i.id, &|| format!("{}\n{}\n{}", i.boosts.join("\n"), effect(&i.passives), db.places.as_ref().map_or(String::new(), |p| sources(p, &i.id))))?, n)))
+                .filter_map(|(n, i)| Some((score(&i.name, &i.id, n)?, n)))
                 .collect(),
             Tab::Spells => r
                 .spells
@@ -337,31 +407,31 @@ impl App {
                         && (!f.concentration || s.concentration)
                         && (!f.ritual || s.ritual)
                 })
-                .filter_map(|(n, s)| Some((score(&s.name, &s.id, &|| s.text.clone())?, n)))
+                .filter_map(|(n, s)| Some((score(&s.name, &s.id, n)?, n)))
                 .collect(),
             Tab::Classes => db
                 .classes
                 .iter()
                 .enumerate()
-                .filter_map(|(n, c)| Some((score(&c.name, "", &|| c.subclasses.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(" "))?, n)))
+                .filter_map(|(n, c)| Some((score(&c.name, "", n)?, n)))
                 .collect(),
-            Tab::Feats => db.feats.iter().enumerate().filter_map(|(n, x)| Some((score(&x.name, "", &|| x.text.clone())?, n))).collect(),
+            Tab::Feats => db.feats.iter().enumerate().filter_map(|(n, x)| Some((score(&x.name, "", n)?, n))).collect(),
             Tab::Creatures => r
                 .creatures
                 .iter()
                 .enumerate()
                 .filter(|(_, c)| f.unnamed || !c.unnamed)
-                .filter_map(|(n, c)| Some((score(&c.name, &c.id, &String::new)?, n)))
+                .filter_map(|(n, c)| Some((score(&c.name, &c.id, n)?, n)))
                 .collect(),
-            Tab::Essentials => (0..essentials::pages()).filter_map(|n| Some((score(&essentials::page(n).0, "", &|| essentials::GROUPS.get(n).map_or(String::new(), |g| g.needs.iter().map(|x| x.item).collect::<Vec<_>>().join("\n")))?, n))).collect(),
-            Tab::Builds => BUILDS.iter().enumerate().filter_map(|(n, b)| Some((score(b.who, "", &|| format!("{} {}", b.title, b.steps.iter().map(|s| s.0).collect::<Vec<_>>().join(" ")))?, n))).collect(),
+            Tab::Essentials => (0..essentials::pages()).filter_map(|n| Some((score(&essentials::page(n).0, "", n)?, n))).collect(),
+            Tab::Builds => BUILDS.iter().enumerate().filter_map(|(n, b)| Some((score(b.who, "", n)?, n))).collect(),
             Tab::Maps => db.places.as_ref().map_or(vec![], |p| {
                 let mut v: Vec<(u32, usize)> = p
                     .maps
                     .iter()
                     .enumerate()
                     .filter(|(_, m)| f.act.is_empty() || f.act == m.act)
-                    .filter_map(|(n, m)| Some((score(&m.name, "", &|| m.waypoints.iter().map(|w| w.0.as_str()).collect::<Vec<_>>().join("\n"))?, n)))
+                    .filter_map(|(n, m)| Some((score(&m.name, "", n)?, n)))
                     .collect();
                 // the big ones first, camps last
                 v.sort_by_key(|x| {
@@ -379,7 +449,7 @@ impl App {
                             .iter()
                             .enumerate()
                             .filter(|(_, x)| !x.title.is_empty() && !x.id.starts_with("HIDDEN") && !x.steps.is_empty() && act(x.act))
-                            .filter_map(|(n, x)| Some((score(&x.title, &x.id, &|| x.steps.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join("\n"))?, n)))
+                            .filter_map(|(n, x)| Some((score(&x.title, &x.id, n)?, n)))
                             .collect();
                         v.sort_by_key(|x| (ACTS.iter().position(|a| *a == z.quests[x.1].act), &z.quests[x.1].title));
                         v
@@ -389,14 +459,14 @@ impl App {
                         .iter()
                         .enumerate()
                         .filter(|(_, t)| act(t.act) && (f.who.is_empty() || t.choices.iter().any(|c| c.good.approval.iter().chain(&c.bad.approval).any(|a| a.0 == f.who))))
-                        .filter_map(|(n, t)| Some((score(&t.title, &t.id, &|| t.choices.iter().map(|c| c.say.as_str()).collect::<Vec<_>>().join("\n"))?, n)))
+                        .filter_map(|(n, t)| Some((score(&t.title, &t.id, n)?, n)))
                         .collect(),
                     View::Missable => z
                         .areas()
                         .iter()
                         .enumerate()
                         .filter(|(_, a)| act(a.0))
-                        .filter_map(|(n, a)| Some((score(&a.1, "", &|| z.extras.iter().filter(|e| e.act == a.0 && e.region == a.1).map(|e| e.text.as_str()).collect::<Vec<_>>().join("\n"))?, n)))
+                        .filter_map(|(n, a)| Some((score(&a.1, "", n)?, n)))
                         .collect(),
                 }
             }),
@@ -411,6 +481,15 @@ impl App {
         }
         if !q.is_empty() {
             v.sort_by_key(|x| x.0);
+        }
+        self.notes.clear();
+        for (s, n) in v.iter().filter(|x| x.0 >= home::TEXT) {
+            // endings of quests stay hidden here too
+            if let (Some(h), Some(x)) = (hits.get(n), &index) {
+                let hide = f.tab == Tab::Quests && f.view == View::Quests && !self.spoilers;
+                let _ = s;
+                self.notes.insert(*n, if hide { ("found in its journal entries".into(), String::new()) } else { (x.excerpt(h), x.line(h).to_string()) });
+            }
         }
         self.rows = v.into_iter().map(|x| x.1).collect();
         self.made = Some(self.f.clone());
@@ -541,6 +620,9 @@ impl App {
                         (c.name.as_str(), c.icon.as_str(), format!("{} HP", c.hp), Color32::from_gray(225), on)
                     }
                 };
+                if let Some(x) = self.notes.get(&n).filter(|x| x.0 != name) {
+                    sub.clone_from(&x.0);
+                }
                 let (rect, hit) = ui.allocate_exact_size(vec2(ui.available_width(), ICON + 6.0 - ui.spacing().item_spacing.y), egui::Sense::click());
                 if on || hit.hovered() {
                     let fill = if on { ui.visuals().selection.bg_fill } else { ui.visuals().widgets.hovered.weak_bg_fill };
@@ -571,6 +653,7 @@ impl App {
         });
         self.list_view = (done.state.clamped_offset().y, done.inner_rect.height());
         if let Some(n) = pick {
+            self.seek = self.notes.get(&n).filter(|x| !x.1.is_empty()).map(|x| (x.1.clone(), false));
             match self.f.tab {
                 Tab::Items => self.open.item = Some(r.items[n].id.clone()),
                 Tab::Spells => self.open.spell = Some(r.spells[n].id.clone()),
@@ -613,7 +696,7 @@ impl App {
 
     // ------------------------------------------------------- shared parts
 
-    fn title(&self, ui: &mut Ui, db: &Db, name: &str, icon: &str, color: Color32, under: &str) {
+    pub fn title(&self, ui: &mut Ui, db: &Db, name: &str, icon: &str, color: Color32, under: &str) {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             if db.icons.contains_key(icon) {
@@ -713,6 +796,15 @@ impl App {
                 row(ui, name, &value);
             }
         });
+        if !i.uses.is_empty() {
+            heading(ui, "What it does");
+            for (_, text) in &i.uses {
+                ui.label(text);
+            }
+            if !i.use_cost.is_empty() {
+                ui.label(RichText::new(format!("Takes: {}", i.use_cost)).color(DIM));
+            }
+        }
         if !i.boosts.is_empty() {
             heading(ui, "Bonuses");
             for b in &i.boosts {
@@ -1129,10 +1221,57 @@ impl App {
         Self::id_line(ui, &c.id);
     }
 
-    fn item_link(&mut self, ui: &mut Ui, db: &Db, i: &Item) {
+    /// What the game shows when you point at an item.
+    pub fn item_tip(&self, ui: &mut Ui, db: &Db, i: &Item) {
+        let r = db.rules(self.f.honour);
+        ui.set_max_width(380.0);
+        ui.horizontal(|ui| {
+            self.icon(ui, db, &i.icon, 44.0);
+            ui.vertical(|ui| {
+                ui.label(RichText::new(&i.name).size(16.0).strong().color(rarity_color(i.rarity)));
+                ui.label(RichText::new(format!("{} · {}", i.rarity.label(), i.group)).small().color(DIM));
+            });
+        });
+        ui.separator();
+        for (_, t) in &i.uses {
+            ui.label(t);
+        }
+        // the game has no words for what some tools and bombs do
+        if i.uses.is_empty()
+            && let Some(n) = essentials::GROUPS.iter().flat_map(|g| g.needs).find(|n| n.item == i.name)
+        {
+            ui.label(n.why);
+        }
+        if !i.use_cost.is_empty() {
+            ui.label(RichText::new(format!("Takes: {}", i.use_cost)).small().color(DIM));
+        }
+        if let Some(w) = &i.weapon {
+            ui.label(RichText::new(format!("{}{} {}", w.damage, if w.enchantment > 0 { format!(" + {}", w.enchantment) } else { String::new() }, w.damage_type)).strong());
+        }
+        if !i.ac.is_empty() {
+            ui.label(RichText::new(format!("Armour class {}", i.ac)).strong());
+        }
+        for b in &i.boosts {
+            ui.label(format!("• {b}"));
+        }
+        for p in i.passives.iter().filter_map(|p| db.passive(r, p)).chain(i.statuses.iter().filter_map(|s| db.status(r, s))) {
+            ui.label(RichText::new(&p.name).strong().color(GOLD));
+            ui.label(&p.text);
+        }
+        if i.uses.is_empty() {
+            for s in i.spells.iter().filter_map(|s| r.spell_at.get(s)).map(|s| &r.spells[*s]) {
+                ui.label(RichText::new(format!("Gives {}", s.name)).color(GOLD));
+            }
+        }
+        if !i.text.is_empty() {
+            ui.label(RichText::new(&i.text).italics().size(12.0).color(DIM));
+        }
+        ui.label(RichText::new("Click for where to get it").small().color(DIM));
+    }
+
+    pub fn item_link(&mut self, ui: &mut Ui, db: &Db, i: &Item) {
         self.icon(ui, db, &i.icon, 24.0);
-        let facts = i.passives.iter().filter_map(|p| db.passive(&db.normal, p)).map(|p| format!("{}: {}", p.name, p.text)).chain(i.boosts.iter().cloned()).collect::<Vec<_>>().join("\n");
-        if ui.link(RichText::new(&i.name).color(rarity_color(i.rarity))).on_hover_text(if facts.is_empty() { i.name.clone() } else { facts }).clicked() {
+        if ui.link(RichText::new(&i.name).color(rarity_color(i.rarity))).on_hover_ui(|ui| self.item_tip(ui, db, i)).clicked() {
             self.f.kind = kind_of(i);
             self.visit(Tab::Items, |o| o.item = Some(i.id.clone()));
         }
@@ -1148,7 +1287,7 @@ impl App {
             if on { self.have.insert(n.item.into()) } else { self.have.remove(n.item) };
         }
         self.icon(ui, db, &i.icon, 28.0);
-        if ui.link(RichText::new(&i.name).size(15.0).color(rarity_color(i.rarity))).clicked() {
+        if ui.link(RichText::new(&i.name).size(15.0).color(rarity_color(i.rarity))).on_hover_ui(|ui| self.item_tip(ui, db, i)).clicked() {
             self.f.kind = kind_of(i);
             self.visit(Tab::Items, |o| o.item = Some(i.id.clone()));
         }
@@ -1284,90 +1423,7 @@ impl App {
         ui.label(RichText::new("Amounts are averages for a trader who's just restocked. \"Sometimes\" means it's drawn from a big mixed list").size(12.5).color(DIM));
     }
 
-    fn build_page(&mut self, ui: &mut Ui, db: &Db, r: &Rules) {
-        let n = self.open.build.min(BUILDS.len() - 1);
-        let b = &BUILDS[n];
-        self.title(ui, db, b.who, "", Color32::WHITE, &format!("{} · {}", b.title, minmax_name(b)));
-        ui.label(b.pitch);
-        ui.add_space(8.0);
-        egui::Grid::new("scores").num_columns(6).spacing([22.0, 2.0]).show(ui, |ui| {
-            for a in ABILITIES {
-                ui.label(RichText::new(a).color(DIM));
-            }
-            ui.end_row();
-            for a in b.scores {
-                ui.label(a.to_string());
-            }
-            ui.end_row();
-        });
-        ui.label(RichText::new("At level 1. Ask Withers at your camp to respec companions into this").small().color(DIM));
-
-        heading(ui, "Level by level");
-        egui::Grid::new("levels").num_columns(3).striped(true).spacing([18.0, 6.0]).show(ui, |ui| {
-            for level in 1..=12 {
-                let Some((class, sub, at)) = b.step(level) else { continue };
-                ui.label(RichText::new(level.to_string()).strong().color(GOLD));
-                let c = db.classes.iter().find(|c| c.name == class);
-                let s = c.and_then(|c| c.subclasses.iter().find(|s| s.name == sub));
-                let opens = c.is_some_and(|c| c.levels.iter().any(|l| l.level == at && l.subclass));
-                ui.vertical(|ui| {
-                    ui.set_width(190.0);
-                    ui.label(format!("{class} {at}"));
-                    if opens && !sub.is_empty() {
-                        ui.label(RichText::new(sub).small().color(GOLD));
-                    }
-                });
-                ui.vertical(|ui| {
-                    ui.set_width(560.0);
-                    if let Some((_, feat, how)) = b.feats.iter().find(|f| f.0 == level) {
-                        let text = db.feats.iter().find(|f| f.name == *feat).map_or("", |f| f.text.as_str());
-                        ui.label(RichText::new(format!("Feat: {feat}")).strong().color(GOOD)).on_hover_text(text);
-                        ui.label(RichText::new(*how).small().color(DIM));
-                    }
-                    if let Some((_, take)) = b.picks.iter().find(|p| p.0 == level) {
-                        ui.label(RichText::new(format!("Take {}", take.join(", "))).color(GOOD));
-                    }
-                    // what the game gives by itself at this step
-                    let mut gets: Vec<String> = vec![];
-                    for l in [c, s].into_iter().flatten().flat_map(|c| c.levels.iter().filter(|l| l.level == at)) {
-                        let spells = l.picks.iter().filter(|p| p.0 == "Learns").flat_map(|p| &p.1);
-                        gets.extend(l.passives.iter().filter_map(|p| db.passive(r, p)).map(|p| p.name));
-                        gets.extend(spells.filter_map(|id| r.spell_at.get(id)).map(|i| r.spells[*i].name.clone()));
-                    }
-                    gets.dedup();
-                    if !gets.is_empty() {
-                        ui.label(gets.join(", "));
-                    }
-                });
-                ui.end_row();
-            }
-        });
-
-        if self.ranks.as_ref().is_none_or(|k| k.build != n || k.ac != self.attack.ac) {
-            self.ranks = Some(rank(db, db.places.as_ref(), n, self.attack.ac));
-        }
-        // taken out while links below change the app
-        let Some(k) = self.ranks.take() else { return };
-        self.rank_tables(ui, db, b, &k);
-        self.ranks = Some(k);
-
-        heading(ui, "Gear to get");
-        for (act, names) in b.gear {
-            ui.label(RichText::new(format!("Act {act}")).strong());
-            for name in *names {
-                if let Some(i) = db.normal.items.iter().find(|i| i.name == *name && !i.spare) {
-                    ui.horizontal(|ui| self.item_link(ui, db, i));
-                }
-            }
-            ui.add_space(4.0);
-        }
-        heading(ui, "How to play");
-        for p in b.play {
-            ui.label(format!("• {p}"));
-        }
-    }
-
-    fn rank_tables(&mut self, ui: &mut Ui, db: &Db, b: &Build, k: &Ranks) {
+    pub fn rank_tables(&mut self, ui: &mut Ui, db: &Db, b: &Build, k: &Ranks) {
         let Some(style) = b.style else {
             heading(ui, "Hardest hitting spells");
             egui::Grid::new("spells").num_columns(4).striped(true).spacing([20.0, 5.0]).show(ui, |ui| {
@@ -1627,6 +1683,14 @@ impl App {
     }
 
     /// "Name: what they say", with a button that plays it. `most` cuts long ones.
+    /// Brings the line that was searched for into view, once.
+    fn found_line(&mut self, r: &egui::Response) {
+        if let Some(s) = self.seek.as_mut().filter(|s| !s.1) {
+            r.scroll_to_me(Some(egui::Align::Center));
+            s.1 = true;
+        }
+    }
+
     fn said(&mut self, ui: &mut Ui, s: &quests::Said, most: usize) {
         let playing = self.voice.as_ref().and_then(|v| v.now()).is_some_and(|n| n == s.line.0);
         ui.horizontal_wrapped(|ui| {
@@ -1643,7 +1707,11 @@ impl App {
             if s.who == "Narrator" {
                 text = text.italics();
             }
-            ui.label(if playing { text.color(Color32::from_rgb(255, 226, 160)) } else { text });
+            let hit = self.seek.as_ref().is_some_and(|x| x.0 == s.shown());
+            let label = ui.label(if playing { text.color(Color32::from_rgb(255, 226, 160)) } else if hit { text.background_color(FOUND) } else { text });
+            if hit {
+                self.found_line(&label);
+            }
         });
     }
 
@@ -1967,8 +2035,12 @@ impl App {
         ui.checkbox(&mut self.every_answer, "Show every answer, also the ones that change nothing");
         self.sound_bar(ui);
 
+        // what was searched for is shown even when it changes nothing
+        let seek = self.seek.as_ref().map(|s| s.0.clone()).unwrap_or_default();
+        let sought = |c: &quests::Choice| !seek.is_empty() && (format!("You: {}", c.say) == seek || c.good.replies.iter().chain(&c.bad.replies).any(|s| s.shown() == seek));
+        let part_sought = |p: &quests::Part| !seek.is_empty() && (p.scene.iter().any(|s| s.shown() == seek) || t.choices[p.first..p.first + p.len].iter().any(sought));
         let matters = |p: &quests::Part| t.choices[p.first..p.first + p.len].iter().any(|c| c.good.matters() || c.bad.matters());
-        let shown: Vec<usize> = (0..t.parts.len()).filter(|p| t.parts[*p].len > 0 && (self.every_answer || matters(&t.parts[*p]))).collect();
+        let shown: Vec<usize> = (0..t.parts.len()).filter(|p| t.parts[*p].len > 0 && (self.every_answer || matters(&t.parts[*p]) || part_sought(&t.parts[*p]))).collect();
         let number = |p: usize| shown.iter().position(|x| *x == p).map(|x| x + 1);
         for p in &shown {
             let part = &t.parts[*p];
@@ -1996,14 +2068,19 @@ impl App {
             ui.add_space(4.0);
             for (i, c) in all.iter().enumerate() {
                 let big = c.good.matters() || c.bad.matters();
-                if !big && !self.every_answer {
+                if !big && !self.every_answer && !sought(c) {
                     continue;
                 }
                 ui.indent(("choice", part.first + i), |ui| {
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new("You:").strong().color(Color32::from_rgb(140, 190, 240)));
-                        ui.label(RichText::new(&c.say).strong().color(Color32::WHITE));
+                        let hit = self.seek.as_ref().is_some_and(|x| x.0 == format!("You: {}", c.say));
+                        let say = RichText::new(&c.say).strong().color(Color32::WHITE);
+                        let label = ui.label(if hit { say.background_color(FOUND) } else { say });
+                        if hit {
+                            self.found_line(&label);
+                        }
                         if let Some(r) = &c.roll {
                             ui.label(RichText::new(check(r)).size(12.5).color(GOLD));
                         }
@@ -2081,7 +2158,7 @@ impl App {
     }
 }
 
-fn minmax_name(b: &Build) -> String {
+pub fn minmax_name(b: &Build) -> String {
     let mut v: Vec<(&str, u32)> = vec![];
     for (class, _, n) in b.steps {
         match v.iter_mut().find(|x| x.0 == *class) {
@@ -2160,7 +2237,7 @@ fn facts(i: &Item) -> Vec<(&'static str, String)> {
     v
 }
 
-fn spell_rows(ui: &mut Ui, s: &Spell) {
+pub fn spell_rows(ui: &mut Ui, s: &Spell) {
     row(ui, "Cost", &s.cost);
     row(ui, "Cooldown", &s.cooldown);
     row(ui, "Damage", &s.damage.join(", "));

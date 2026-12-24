@@ -6,7 +6,9 @@ mod builds;
 mod calc;
 mod db;
 mod essentials;
+mod fuzzy;
 mod home;
+mod levelup;
 mod mapview;
 mod minmax;
 mod pages;
@@ -200,7 +202,13 @@ struct App {
     list_view: (f32, f32),
     /// the search over everything: text, what it was looked up with, results
     query: String,
-    hits: ((String, bool, bool, bool), Vec<String>),
+    hits: ((String, bool, bool, bool), Vec<home::Hit>),
+    /// texts of the tabs that aren't quests: (tab, honour, with places)
+    index: std::collections::HashMap<(u8, bool, bool), std::sync::Arc<fuzzy::Index>>,
+    /// for rows found by their text: what fits, as shown and in full
+    notes: std::collections::HashMap<usize, (String, String)>,
+    /// the line of a conversation that was searched for, and whether it's been scrolled to
+    seek: Option<(String, bool)>,
     hit: usize,
     hits_open: bool,
     hits_rect: egui::Rect,
@@ -215,6 +223,8 @@ struct App {
     compare: Vec<String>,
     attack: Attack,
     ranks: Option<pages::Ranks>,
+    /// the Builds tab: part of the page, character level, what's being explained
+    plan: levelup::Plan,
     map: Option<mapview::MapView>,
     voice: Option<Voice>,
     /// why there are no recordings
@@ -289,6 +299,9 @@ impl App {
             list_view: (0.0, 0.0),
             query: String::new(),
             hits: Default::default(),
+            index: Default::default(),
+            notes: Default::default(),
+            seek: None,
             hit: 0,
             hits_open: false,
             hits_rect: egui::Rect::NOTHING,
@@ -301,6 +314,7 @@ impl App {
             compare: vec![],
             attack: Attack { ability: 3, proficiency: 2, hit: 0, damage: 0, ac: 15, crit: 20, edge: Edge::None, attacks: 1, both_hands: false },
             ranks: None,
+            plan: Default::default(),
             map: None,
             voice: None,
             no_voice: None,
@@ -323,6 +337,9 @@ impl App {
         self.loading = Some(rx);
         self.finding = None;
         self.map = None;
+        self.index.clear();
+        self.hits = Default::default();
+        self.made = None;
         (self.voice, self.no_voice) = (None, None);
         self.f.places = false;
         self.f.quests = false;
@@ -414,7 +431,8 @@ impl App {
                         }
                     };
                     ctx.request_repaint();
-                    let q = quests::load(&rest.paks, &common, &ids, &rest.tables, &rest.names);
+                    let mut q = quests::load(&rest.paks, &common, &ids, &rest.tables, &rest.names);
+                    q.make_index();
                     let used = q.lines();
                     tx.send(Ok(Part::Quests(Box::new(q)))).ok();
                     ctx.request_repaint();
@@ -480,6 +498,7 @@ impl App {
     fn visit(&mut self, tab: Tab, change: impl FnOnce(&mut Open)) {
         self.back.push(self.stop());
         self.forward.clear();
+        self.seek = None;
         if self.f.tab != tab {
             self.f.query.clear();
         }

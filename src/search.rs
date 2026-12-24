@@ -6,7 +6,7 @@ fn squash(s: &str) -> String {
     s.chars().flat_map(char::to_lowercase).map(plain).filter(|c| c.is_alphanumeric()).collect()
 }
 
-fn plain(c: char) -> char {
+pub fn plain(c: char) -> char {
     match c {
         'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' | 'ą' => 'a',
         'č' | 'ć' | 'ç' => 'c',
@@ -69,12 +69,20 @@ pub fn score(query: &str, name: &str, key: &str) -> Option<u32> {
         return None;
     }
     let allowed = if len >= 8 { 2 } else { 1 };
+    if (letters_of(&q) & !letters_of(&n)).count_ones() > allowed {
+        return None; // quicker than counting the edits
+    }
     let d = distance(&q, &n);
     (d <= allowed).then_some(4 + d)
 }
 
+/// A bit for each letter in a word. Every letter the other word lacks is an edit.
+pub fn letters_of(s: &str) -> u32 {
+    s.bytes().filter(u8::is_ascii_lowercase).fold(0, |m, b| m | 1 << (b - b'a'))
+}
+
 /// Fewest edits that turn `q` into some stretch of `n`. A swapped pair counts as one.
-fn distance(q: &str, n: &str) -> u32 {
+pub fn distance(q: &str, n: &str) -> u32 {
     let (q, n): (Vec<char>, Vec<char>) = (q.chars().collect(), n.chars().collect());
     let mut before = vec![];
     let mut prev = vec![0u32; n.len() + 1]; // the stretch may start anywhere

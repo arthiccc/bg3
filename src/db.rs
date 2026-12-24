@@ -36,6 +36,10 @@ pub struct Template {
     parent: String,
     pub level: String,
     loot: Loot,
+    /// ids of the statuses and spells it's used for
+    pub uses: Vec<String>,
+    /// the spell for when it's smashed or thrown
+    breaks: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
@@ -104,6 +108,10 @@ pub struct Item {
     pub boosts: Vec<String>,
     pub passives: Vec<String>,
     pub spells: Vec<String>,
+    /// what using it does: (name, text)
+    pub uses: Vec<(String, String)>,
+    /// "Bonus action"
+    pub use_cost: String,
     /// status given while worn
     pub statuses: Vec<String>,
     /// a stand-in or test version that no item in the game world points at
@@ -388,6 +396,25 @@ impl Db {
                     loot.entry(top).or_default().node(&nodes, n);
                 }
             }
+            // what using it does: a status or a spell
+            let mut uses: HashMap<usize, Vec<String>> = HashMap::new();
+            let mut breaks: HashMap<usize, String> = HashMap::new();
+            for n in nodes.iter().filter(|n| n.id == "Parameter" && n.get("MapKey") == "ProjectileSpell") {
+                // what a bomb does when it breaks
+                if let Some(top) = std::iter::successors(n.parent, |p| nodes[*p].parent).find(|p| nodes[*p].id == "GameObjects") {
+                    breaks.insert(top, n.get("Value").to_string());
+                }
+            }
+            for n in nodes.iter().filter(|n| n.id == "Attributes") {
+                let up = || std::iter::successors(n.parent, |p| nodes[*p].parent);
+                if !up().any(|p| nodes[p].id == "OnUsePeaceActions") {
+                    continue;
+                }
+                if let Some(top) = up().find(|p| nodes[*p].id == "GameObjects") {
+                    let v = uses.entry(top).or_default();
+                    v.extend(["StatsId", "SpellId", "SkillID"].map(|k| n.get(k)).into_iter().filter(|x| !x.is_empty()).map(String::from));
+                }
+            }
             for (i, n) in nodes.iter().enumerate().filter(|(_, n)| n.id == "GameObjects") {
                 let g = |k: &str| n.get(k).to_string();
                 if n.get("Type") == "LevelTemplate" {
@@ -406,6 +433,8 @@ impl Db {
                         kind: g("Type"),
                         parent: g("ParentTemplateId"),
                         level: g("LevelOverride"),
+                        uses: uses.remove(&i).unwrap_or_default(),
+                        breaks: breaks.remove(&i).unwrap_or_default(),
                         loot: Loot { equipment: g("Equipment"), ..loot.remove(&i).unwrap_or_default() },
                     },
                 );
@@ -590,6 +619,44 @@ fn items_of(stats: &Stats, c: &Common, kind: &'static str) -> Vec<Item> {
             }
         }
 
+        let mut uses: Vec<(String, String)> = vec![];
+        let mut ids = std::iter::successors(Some(template), |t| c.templates.get(*t).map(|t| t.parent.as_str()).filter(|p| !p.is_empty())).take(20).filter_map(|t| c.templates.get(t)).map(|t| &t.uses).find(|u| !u.is_empty()).cloned().unwrap_or_default();
+        let thrown = matches!(g("ItemUseType"), "Grenade" | "Throwable") || ["Throwable", "Grenade"].iter().any(|x| g("ObjectCategory").contains(x));
+        if ids.is_empty() && thrown {
+            ids.push(c.field(template, |t| &t.breaks));
+        }
+        for u in &ids {
+            let Some(kind) = ["StatusData", "SpellData"].into_iter().find(|k| stats.find(k, u).is_some()) else { continue };
+            let s = |k: &str| stats.get(kind, u, k);
+            let mut text = c.say(s("Description"), s("DescriptionParams"));
+            let calls = |k: &str| -> Vec<String> { text::split(s(k), ';').into_iter().map(String::from).collect() };
+            for f in calls("OnApplyFunctors") {
+                if let Some(("RegainHitPoints", a)) = text::call(&f) {
+                    let heal = if a[0] == "MaxHP" { "Heals to full".to_string() } else { format!("Heals {} HP", text::formula(a[0], &c.maps)) };
+                    text = [heal, text].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(". ");
+                }
+            }
+            for f in calls("TooltipDamageList") {
+                if let Some(("DealDamage", a)) = text::call(&f)
+                    && a.len() > 1
+                    && !a[0].contains("Weapon")
+                {
+                    text.push_str(&format!(" {} {} damage.", text::formula(a[0], &c.maps), text::words(a[1])));
+                }
+            }
+            if kind == "SpellData" && !spells.contains(u) && !text.is_empty() && !thrown {
+                spells.push(u.clone());
+            }
+            let text = text.trim().to_string();
+            if !text.is_empty() && !uses.iter().any(|x| x.1 == text) {
+                uses.push((c.say(s("DisplayName"), ""), text));
+            }
+        }
+        if uses.is_empty() {
+            uses.extend(Some(g("SupplyValue")).filter(|v| !v.is_empty() && *v != "0").map(|v| (String::new(), format!("Worth {v} camp supplies at a long rest"))));
+        }
+        let use_cost = if uses.is_empty() { String::new() } else { text::cost(g("UseCosts")) };
+
         let properties: Vec<String> = list(g("Weapon Properties"), ';');
         let has = |p: &str| properties.iter().any(|x| x == p);
         let weapon = (kind == "Weapon" && !g("Damage").is_empty()).then(|| {
@@ -664,6 +731,8 @@ fn items_of(stats: &Stats, c: &Common, kind: &'static str) -> Vec<Item> {
             boosts,
             passives,
             spells,
+            uses,
+            use_cost,
             statuses: list(g("StatusOnEquip"), ';'),
             spare,
         });

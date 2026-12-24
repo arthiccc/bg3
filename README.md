@@ -27,12 +27,12 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust). built w
 - **conversations:** read them in order, w/ who says what, every answer, what it changes, who likes it and by how much, and what happens if u pass or fail the roll
 - **voice lines:** play any recorded line next to its text, or a whole part in a row. english only, straight from ur install
 - **easy to miss:** things on a timer, and the bonus xp stuff the journal never tells u about
-- **essentials:** what to always carry and how many, what not to sell, and a shopping list per act w/ which trader has it. tick stuff off as u get it
-- **builds:** a level 1 to 12 plan for all 10 companions. the app works out the damage itself from ur game files: best weapons u can get by each act, damage per turn vs any AC, and every class split compared
+- **essentials:** what to always carry and how many, what not to sell, and a shopping list per act w/ which trader has it. tick stuff off as u get it. point at an item to see what it does
+- **builds:** a level 1 to 12 plan for all 10 companions, laid out like leveling up in the game. go level by level, see what to pick and what u get, and click anything to read what it does. the app works out the damage itself from ur game files: best weapons u can get by each act, damage per turn vs any AC, and every class split compared
 - **honour mode** switch, and what it changes on each page
 - **compare** up to 6 weapons or armour pieces side by side
 - **home:** pick the act ur in and jump to its quests, map, easy to miss stuff and shopping list. pin pages to keep them there
-- **search** (ctrl+f) finds anything by name: items, spells, quests, people, maps, traders. typos are ok. each list also has its own filter
+- **search** (ctrl+f) finds anything: items, spells, quests, people, maps, traders, and every line anyone says. typos, missing commas and wrong word order are ok. click a line and the conversation opens right there
 - up/down goes through a list, alt+left goes back, ctrl and + or - changes the text size. it remembers ur ticks, pins and settings
 
 ![creature page](docs/creature.png)
