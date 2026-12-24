@@ -6,7 +6,7 @@ one exe, no install. needs bg3 on the same pc.
 
 [![build](https://github.com/arthiccc/bg3/actions/workflows/build.yml/badge.svg)](https://github.com/arthiccc/bg3/actions/workflows/build.yml)
 
-**bg3 items, spells, classes, enemies and quests. offline. one exe.**
+**bg3 items, spells, classes, enemies, quests and maps. offline. one exe.**
 
 ur install already has all the data, so this just reads it. no server, no account, works w/o internet. it never writes to the game folder.
 
@@ -20,6 +20,7 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust). built w
 - **spells:** damage, saves, range, upcasting, which classes learn it and at what level, which items give it
 - **classes:** what all 12 classes and their subclasses get, level by level. feats too
 - **enemies:** hp on every difficulty, resistances, immunities, features
+- **maps:** the game's own maps and pins, w/ waypoints, quest markers, traders, magic items and people. drag, zoom, click a pin to see what's there. locations on item and quest pages open the map at that spot
 - **quests:** every ending w/ its xp and rewards, and which line gets u there. what to aim for in most act 1 quests, w/ the reason. endings stay hidden till u click
 - **conversations:** every choice that changes approval or a quest, who likes it and by how much, and the roll it needs
 - **easy to miss:** things on a timer, and the bonus xp stuff the journal never tells u about
@@ -31,6 +32,8 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust). built w
 ![creature page](docs/creature.png)
 
 ![where an item is](docs/where.png)
+
+![map](docs/map.png)
 
 ![quest page](docs/quest.png)
 
@@ -54,6 +57,8 @@ open the exe. windows may say it "protected your pc" cuz the exe isn't signed: c
 if it doesn't find the game by itself, paste the folder's path at the top right or drop the folder on the window. it's the one w/ `Data` and `bin` inside.
 
 to test against a real install: `BG3_PATH="D:\...\Baldurs Gate 3" cargo test`
+
+the map images are read w/ a reader based on [lslib](https://github.com/Norbyte/lslib) (MIT)'s notes on the format.
 
 ## license
 

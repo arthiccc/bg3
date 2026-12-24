@@ -5,6 +5,7 @@ mod advice;
 mod builds;
 mod calc;
 mod db;
+mod mapview;
 mod minmax;
 mod pages;
 mod pak;
@@ -15,6 +16,7 @@ mod stats;
 mod steam;
 mod text;
 mod texture;
+mod tiles;
 mod tree;
 
 use std::path::PathBuf;
@@ -49,6 +51,7 @@ enum Tab {
     Feats,
     Creatures,
     Quests,
+    Maps,
     Builds,
     Compare,
 }
@@ -63,8 +66,8 @@ enum View {
 }
 
 impl Tab {
-    const ALL: [(Tab, &'static str); 8] =
-        [(Tab::Items, "Items"), (Tab::Spells, "Spells"), (Tab::Classes, "Classes"), (Tab::Feats, "Feats"), (Tab::Creatures, "Creatures"), (Tab::Quests, "Quests"), (Tab::Builds, "Builds"), (Tab::Compare, "Compare")];
+    const ALL: [(Tab, &'static str); 9] =
+        [(Tab::Items, "Items"), (Tab::Spells, "Spells"), (Tab::Classes, "Classes"), (Tab::Feats, "Feats"), (Tab::Creatures, "Creatures"), (Tab::Quests, "Quests"), (Tab::Maps, "Maps"), (Tab::Builds, "Builds"), (Tab::Compare, "Compare")];
 }
 
 #[derive(PartialEq, Clone, Copy, Debug)]
@@ -136,6 +139,9 @@ struct Open {
     view: View,
     quest: Option<String>,
     talk: usize,
+    map: usize,
+    /// where on the map to point at
+    spot: Option<(i32, i32)>,
     area: usize,
 }
 
@@ -164,6 +170,7 @@ struct App {
     compare: Vec<String>,
     attack: Attack,
     ranks: Option<pages::Ranks>,
+    map: Option<mapview::MapView>,
     /// quest endings open by themselves
     spoilers: bool,
 }
@@ -218,6 +225,7 @@ impl App {
             compare: vec![],
             attack: Attack { ability: 3, proficiency: 2, hit: 0, damage: 0, ac: 15, crit: 20, edge: Edge::None, attacks: 1, both_hands: false },
             ranks: None,
+            map: None,
             spoilers: cc.storage.and_then(|s| s.get_string("spoilers")).is_some_and(|s| s == "1"),
         };
         if !app.path.is_empty() {
@@ -232,6 +240,7 @@ impl App {
         self.error = None;
         self.loading = Some(rx);
         self.finding = None;
+        self.map = None;
         self.f.places = false;
         self.f.quests = false;
         std::thread::spawn(move || {
@@ -345,6 +354,11 @@ impl App {
                 Some((_, n)) => (self.open.view, self.open.area) = (View::Missable, n.parse().unwrap_or(0)),
                 None => self.open.quest = Some(id.into()),
             },
+            Tab::Maps => {
+                let v: Vec<i32> = id.split(',').filter_map(|x| x.parse().ok()).collect();
+                self.open.map = v.first().map_or(0, |m| *m as usize);
+                self.open.spot = v.get(1).copied().zip(v.get(2).copied());
+            }
             Tab::Builds => self.open.build = id.parse().unwrap_or(0),
             Tab::Compare => self.compare = id.split(',').map(String::from).collect(),
         }

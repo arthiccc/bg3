@@ -46,7 +46,7 @@ fn wanted(name: &str) -> bool {
     let level = |s: &str| name.ends_with(&format!("/{s}/_merged.lsf"));
     name.starts_with("Localization/English/")
         || (name.starts_with("Mods/")
-            && (name.contains("/Localization/") || name.contains("/Story/RawFiles/Goals/") || name.contains("/Story/Journal/") || name.contains("/Story/DialogsBinary/") || ["Items", "Characters", "Triggers", "LevelTemplates"].iter().any(|s| level(s))))
+            && (name.contains("/Localization/") || name.contains("/Story/RawFiles/Goals/") || name.contains("/Story/Journal/") || name.contains("/Story/DialogsBinary/") || ["Items", "Characters", "Triggers", "LevelTemplates"].iter().any(|s| level(s)) || (name.contains("/WorldMap/") && name.ends_with(".lsf"))))
         || (name.starts_with("Public/") && (!name.contains("/Assets/") || name.contains("/Assets/Textures/Icons/")))
 }
 
@@ -68,7 +68,7 @@ impl Paks {
         let mut tables = vec![];
         for p in found {
             // later parts of a split pak (Shared_1.pak) have no header of their own
-            if let Some(t) = table(&p).map_err(|e| format!("{}: {e}", p.display()))? {
+            if let Some(t) = table(&p, wanted).map_err(|e| format!("{}: {e}", p.display()))? {
                 tables.push((t.0, p, t.1));
             }
         }
@@ -83,6 +83,30 @@ impl Paks {
             }
         }
         if out.files.is_empty() { Err("no readable .pak files in there".into()) } else { Ok(out) }
+    }
+
+    /// Some files of a single pak.
+    pub fn pick(pak: &Path, wanted: impl Fn(&str) -> bool) -> Result<Paks, String> {
+        let (_, files) = table(pak, wanted)?.ok_or("not a pak")?;
+        Ok(Paks { paks: vec![pak.to_path_buf()], files: files.into_iter().collect() })
+    }
+
+    /// Where a file that isn't compressed sits, to read parts of it.
+    pub fn span(&self, name: &str) -> Result<Span, String> {
+        let e = self.files.get(name).ok_or_else(|| format!("{name} isn't in the paks"))?;
+        if e.method != 0 {
+            return Err(format!("{name} is compressed"));
+        }
+        Ok(Span { path: self.path(e), at: e.at, len: e.packed as u64 })
+    }
+
+    fn path(&self, e: &Entry) -> PathBuf {
+        let mut path = self.paks[e.pak].clone();
+        if e.part > 0 {
+            let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            path.set_file_name(format!("{stem}_{}.pak", e.part));
+        }
+        path
     }
 
     /// Paths under `prefix` that end with `suffix`, in order.
@@ -103,11 +127,7 @@ impl Paks {
 
     pub fn read(&self, name: &str) -> Result<Vec<u8>, String> {
         let e = self.files.get(name).ok_or_else(|| format!("{name} isn't in the paks"))?;
-        let mut path = self.paks[e.pak].clone();
-        if e.part > 0 {
-            let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-            path.set_file_name(format!("{stem}_{}.pak", e.part));
-        }
+        let path = self.path(e);
         let go = || {
             let mut f = File::open(&path).map_err(|x| x.to_string())?;
             let b = take(&mut f, e.at, e.packed)?;
@@ -126,9 +146,26 @@ impl Paks {
     }
 }
 
+/// Part of a pak.
+pub struct Span {
+    path: PathBuf,
+    at: u64,
+    len: u64,
+}
+
+impl Span {
+    pub fn take(&self, at: u64, n: usize) -> Result<Vec<u8>, String> {
+        if at.checked_add(n as u64).is_none_or(|e| e > self.len) {
+            return Err("the file is cut short".into());
+        }
+        let mut f = File::open(&self.path).map_err(|e| e.to_string())?;
+        take(&mut f, self.at + at, n)
+    }
+}
+
 type Table = (u8, Vec<(String, Entry)>);
 
-fn table(path: &Path) -> Result<Option<Table>, String> {
+fn table(path: &Path, wanted: impl Fn(&str) -> bool) -> Result<Option<Table>, String> {
     let mut f = File::open(path).map_err(|e| e.to_string())?;
     let Ok(h) = take(&mut f, 0, 40) else { return Ok(None) };
     if &h[..4] != b"LSPK" {

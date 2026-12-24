@@ -45,6 +45,35 @@ pub fn dds(b: &[u8]) -> Result<Texture, String> {
     if levels.is_empty() { Err("texture too short".into()) } else { Ok(Texture { levels }) }
 }
 
+/// Bare DXT5 blocks.
+pub fn dxt5(b: &[u8], w: usize, h: usize) -> Result<Vec<[u8; 4]>, String> {
+    if b.len() < w * h { Err("texture too short".into()) } else { Ok(blocks(b, w, h, 5)) }
+}
+
+/// The game's interface pictures, which are BC7.
+pub fn bc7(b: &[u8]) -> Result<Level, String> {
+    if b.get(..4) != Some(b"DDS ") || b.get(84..88) != Some(b"DX10") || !matches!(u32_at(b, 128)?, 97..=99) {
+        return Err("not a BC7 texture".into());
+    }
+    let (h, w) = (u32_at(b, 12)? as usize, u32_at(b, 16)? as usize);
+    if w == 0 || h == 0 || w > 4096 || h > 4096 || b.len() < 148 + w.div_ceil(4) * h.div_ceil(4) * 16 {
+        return Err("texture too short".into());
+    }
+    let mut px = vec![[0; 4]; w * h];
+    for (i, block) in b[148..].chunks_exact(16).take(w.div_ceil(4) * h.div_ceil(4)).enumerate() {
+        let mut out = [0u8; 64];
+        bcdec_rs::bc7(block, &mut out, 16);
+        let (bx, by) = (i % w.div_ceil(4) * 4, i / w.div_ceil(4) * 4);
+        for (k, p) in out.chunks_exact(4).enumerate() {
+            let (x, y) = (bx + k % 4, by + k / 4);
+            if x < w && y < h {
+                px[y * w + x].copy_from_slice(p);
+            }
+        }
+    }
+    Ok(Level { w, h, px })
+}
+
 fn blocks(b: &[u8], w: usize, h: usize, kind: u8) -> Vec<[u8; 4]> {
     let block = if kind == 1 { 8 } else { 16 };
     let across = w.div_ceil(4);

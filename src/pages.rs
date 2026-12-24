@@ -55,7 +55,7 @@ fn rank(db: &Db, p: Option<&Places>, n: usize, ac: i32) -> Ranks {
 const ICON: f32 = 28.0;
 const ABILITIES: [&str; 6] = ["STR", "DEX", "CON", "INT", "WIS", "CHA"];
 
-fn rarity_color(r: Rarity) -> Color32 {
+pub fn rarity_color(r: Rarity) -> Color32 {
     match r {
         Rarity::Common => Color32::from_gray(215),
         Rarity::Uncommon => Color32::from_rgb(70, 200, 90),
@@ -102,7 +102,7 @@ fn modifier(score: i32) -> i32 {
 }
 
 impl App {
-    fn icon(&self, ui: &mut Ui, db: &Db, key: &str, size: f32) {
+    pub fn icon(&self, ui: &mut Ui, db: &Db, key: &str, size: f32) {
         match db.icons.get(key).and_then(|i| Some((self.sheets.get(i.sheet)?, i.uv))) {
             Some((t, [u1, v1, u2, v2])) => {
                 let uv = egui::Rect::from_min_max(egui::pos2(u1, v1), egui::pos2(u2, v2));
@@ -120,6 +120,10 @@ impl App {
         if self.f.tab != Tab::Compare {
             egui::Panel::left("list").default_size(330.0).size_range(260.0..=460.0).show(ui, |ui| self.list(ui, db, r));
         }
+        if self.f.tab == Tab::Maps {
+            egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.map_page(ui, db));
+            return;
+        }
         egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::both().id_salt((self.f.tab as u8, &self.open.item, &self.open.spell)).auto_shrink(false).show(ui, |ui| {
                 // long text wraps at a readable width
@@ -131,6 +135,7 @@ impl App {
                     Tab::Feats => self.feat_page(ui, db, r),
                     Tab::Creatures => self.creature_page(ui, db, r),
                     Tab::Quests => self.quest_tab(ui, db),
+                    Tab::Maps => {}
                     Tab::Builds => self.build_page(ui, db, r),
                     Tab::Compare => self.compare_page(ui, db, r),
                 }
@@ -145,6 +150,7 @@ impl App {
         ui.add_space(6.0);
         ui.add(egui::TextEdit::singleline(&mut self.f.query).hint_text(match self.f.tab {
             Tab::Items => "Search names, effects, traders, areas",
+            Tab::Maps => "Search maps and waypoints",
             Tab::Quests => "Search titles, people, lines",
             _ => "Search names and effects",
         }).desired_width(f32::INFINITY));
@@ -219,6 +225,10 @@ impl App {
                     ui.checkbox(&mut self.f.ritual, "Ritual");
                 });
                 ui.checkbox(&mut self.f.all_spells, "Also item, enemy and other actions");
+            }
+            Tab::Maps => {
+                let acts = ACTS.iter().filter(|a| !a.is_empty()).map(|a| a.to_string()).collect();
+                combo(ui, "map act", "Any act", &mut self.f.act, acts);
             }
             Tab::Quests => {
                 ui.horizontal(|ui| {
@@ -301,6 +311,21 @@ impl App {
                 .filter_map(|(n, c)| Some((score(&c.name, &c.id, &String::new)?, n)))
                 .collect(),
             Tab::Builds => BUILDS.iter().enumerate().filter_map(|(n, b)| Some((score(b.who, "", &|| format!("{} {}", b.title, b.steps.iter().map(|s| s.0).collect::<Vec<_>>().join(" ")))?, n))).collect(),
+            Tab::Maps => db.places.as_ref().map_or(vec![], |p| {
+                let mut v: Vec<(u32, usize)> = p
+                    .maps
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| f.act.is_empty() || f.act == m.act)
+                    .filter_map(|(n, m)| Some((score(&m.name, "", &|| m.waypoints.iter().map(|w| w.0.as_str()).collect::<Vec<_>>().join("\n"))?, n)))
+                    .collect();
+                // the big ones first, camps last
+                v.sort_by_key(|x| {
+                    let m = &p.maps[x.1];
+                    (ACTS.iter().position(|a| *a == m.act), m.name == "Campsite", m.waypoints.is_empty(), -(m.sheet.size[0] * m.sheet.size[1]) as i64)
+                });
+                v
+            }),
             Tab::Quests => db.quests.as_ref().map_or(vec![], |z| {
                 let act = |a: &str| f.act.is_empty() || f.act == a || (f.act == SEVERAL && a.is_empty());
                 match f.view {
@@ -374,6 +399,10 @@ impl App {
                     }
                     Tab::Classes => (db.classes[n].name.as_str(), "", format!("{} subclasses", db.classes[n].subclasses.len()), Color32::from_gray(225), self.open.class == n),
                     Tab::Feats => (db.feats[n].name.as_str(), "", String::new(), Color32::from_gray(225), self.open.feat == n),
+                    Tab::Maps => {
+                        let m = &db.places.as_ref().expect("has rows").maps[n];
+                        (m.name.as_str(), "", m.act.to_string(), if m.waypoints.is_empty() { Color32::from_gray(225) } else { GOLD }, self.open.map == n)
+                    }
                     Tab::Quests => {
                         let q = db.quests.as_ref().expect("has rows");
                         let act = |a: &str| if a.is_empty() { SEVERAL.to_string() } else { a.to_string() };
@@ -435,6 +464,7 @@ impl App {
                 Tab::Classes => (self.open.class, self.open.subclass) = (n, None),
                 Tab::Feats => self.open.feat = n,
                 Tab::Creatures => self.open.creature = Some((r.creatures[n].id.clone(), r.creatures[n].name.clone())),
+                Tab::Maps => (self.open.map, self.open.spot) = (n, None),
                 Tab::Quests => match self.f.view {
                     View::Quests => self.open.quest = db.quests.as_ref().map(|q| q.quests[n].id.clone()),
                     View::Talks => self.open.talk = n,
@@ -612,6 +642,7 @@ impl App {
         let (sure, luck): (Vec<Find>, Vec<Find>) = all.into_iter().partition(|f| f.chance.is_some_and(|c| c > 0.999));
         // a quest to open once the list is drawn
         let open = std::cell::Cell::new(None);
+        let show = std::cell::Cell::new(None);
         let lines = |ui: &mut Ui, v: &[Find]| {
             for f in v {
                 let place = &p.places[f.place as usize];
@@ -635,7 +666,16 @@ impl App {
                     // an empty label would put what follows on top of what's before
                     let at = spot(place);
                     if !at.is_empty() {
-                        ui.label(RichText::new(at).color(DIM));
+                        match place.map.zip(place.at) {
+                            Some(x) => {
+                                if ui.link(RichText::new(at).color(DIM)).on_hover_text("Show on the map").clicked() {
+                                    show.set(Some(x));
+                                }
+                            }
+                            None => {
+                                ui.label(RichText::new(at).color(DIM));
+                            }
+                        }
                     }
                     if let Some((q, v)) = quests.and_then(|q| Some((q, q.scripts.get(&place.script)?))) {
                         ui.label(RichText::new("· likely quest:").color(DIM));
@@ -674,6 +714,9 @@ impl App {
             } else {
                 egui::CollapsingHeader::new(title).id_salt(("luck", &i.id)).show(ui, |ui| part(ui, "luck more", &luck));
             }
+        }
+        if let Some((m, at)) = show.get() {
+            self.visit(Tab::Maps, |o| (o.map, o.spot) = (m as usize, Some(at)));
         }
         if let Some(i) = open.get() {
             let id = db.quests.as_ref().map(|q| q.quests[i].id.clone());
@@ -1395,6 +1438,26 @@ impl App {
             }
         }
 
+        if let Some(p) = &db.places {
+            let mut seen: Vec<&str> = vec![];
+            for (m, map) in p.maps.iter().enumerate() {
+                for (text, _, at) in map.quests.iter().filter(|x| x.1 == id && !x.0.is_empty() && !x.0.contains("%%%")) {
+                    if seen.contains(&text.as_str()) {
+                        continue;
+                    }
+                    if seen.is_empty() {
+                        heading(ui, "On the map");
+                    }
+                    seen.push(text);
+                    ui.horizontal(|ui| {
+                        if ui.link(text).on_hover_text("Show on the map").clicked() {
+                            self.visit(Tab::Maps, |o| (o.map, o.spot) = (m, Some((at[0] as i32, at[1] as i32))));
+                        }
+                        ui.label(RichText::new(&map.name).size(12.5).color(DIM));
+                    });
+                }
+            }
+        }
         let tip = advice::advice(id);
         if let Some(a) = tip {
             self.secret(ui, "What to aim for", id, |ui| {
@@ -1584,7 +1647,7 @@ fn minmax_name(b: &Build) -> String {
     v.iter().map(|(c, n)| format!("{c} {n}")).collect::<Vec<_>>().join(" / ")
 }
 
-fn source(p: &Place) -> String {
+pub fn source(p: &Place) -> String {
     match p.how {
         How::World => "• Lying in the world".into(),
         How::Inside => format!("• Inside {}", p.who),
@@ -1625,7 +1688,7 @@ fn sources(p: &Places, id: &str) -> String {
     p.sure(id).take(200).map(|x| format!("{} {}\n", x.who, x.area)).collect()
 }
 
-fn kind_of(i: &Item) -> Kind {
+pub fn kind_of(i: &Item) -> Kind {
     match i.kind {
         "Weapon" => Kind::Weapons,
         "Armor" => Kind::Worn,
