@@ -18,6 +18,7 @@ mod text;
 mod texture;
 mod tiles;
 mod tree;
+mod voice;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
@@ -28,6 +29,7 @@ use calc::Edge;
 use db::{Db, Rarity};
 use places::Places;
 use quests::Quests;
+use voice::Voice;
 
 const GOLD: Color32 = Color32::from_rgb(222, 184, 110);
 const DIM: Color32 = Color32::from_gray(150);
@@ -149,6 +151,7 @@ struct Open {
 enum Part {
     Places(Places),
     Quests(Box<Quests>),
+    Voice(Result<Voice, String>),
 }
 
 struct App {
@@ -171,6 +174,10 @@ struct App {
     attack: Attack,
     ranks: Option<pages::Ranks>,
     map: Option<mapview::MapView>,
+    voice: Option<Voice>,
+    /// why there are no recordings
+    no_voice: Option<String>,
+    volume: f32,
     /// quest endings open by themselves
     spoilers: bool,
     /// conversations also show answers that change nothing
@@ -228,6 +235,9 @@ impl App {
             attack: Attack { ability: 3, proficiency: 2, hit: 0, damage: 0, ac: 15, crit: 20, edge: Edge::None, attacks: 1, both_hands: false },
             ranks: None,
             map: None,
+            voice: None,
+            no_voice: None,
+            volume: cc.storage.and_then(|s| s.get_string("volume")).and_then(|v| v.parse().ok()).unwrap_or(0.8_f32).clamp(0.0, 1.0),
             every_answer: false,
             spoilers: cc.storage.and_then(|s| s.get_string("spoilers")).is_some_and(|s| s == "1"),
         };
@@ -244,6 +254,7 @@ impl App {
         self.loading = Some(rx);
         self.finding = None;
         self.map = None;
+        (self.voice, self.no_voice) = (None, None);
         self.f.places = false;
         self.f.quests = false;
         std::thread::spawn(move || {
@@ -261,8 +272,17 @@ impl App {
         });
         if let (Some(found), Some(db)) = (found, &mut self.db) {
             match found {
-                Ok(Part::Quests(q)) => {
+                Ok(Part::Voice(v)) => {
                     self.finding = None;
+                    match v {
+                        Ok(mut v) => {
+                            v.volume = self.volume;
+                            self.voice = Some(v);
+                        }
+                        Err(e) => self.no_voice = Some(e),
+                    }
+                }
+                Ok(Part::Quests(q)) => {
                     if let Some(p) = &mut db.places {
                         p.name_quests(&q.tables);
                     }
@@ -321,7 +341,11 @@ impl App {
                     };
                     ctx.request_repaint();
                     let q = quests::load(&rest.paks, &common, &ids, &rest.tables, &rest.names);
+                    let used = q.lines();
                     tx.send(Ok(Part::Quests(Box::new(q)))).ok();
+                    ctx.request_repaint();
+                    let data = db::data_folder(&path).unwrap_or_default();
+                    tx.send(Ok(Part::Voice(Voice::open(data, &used, ctx.clone())))).ok();
                     ctx.request_repaint();
                 });
                 self.db = Some(db);
@@ -424,6 +448,7 @@ impl App {
 impl eframe::App for App {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         storage.set_string("path", self.path.clone());
+        storage.set_string("volume", self.volume.to_string());
         storage.set_string("spoilers", if self.spoilers { "1" } else { "0" }.into());
     }
 

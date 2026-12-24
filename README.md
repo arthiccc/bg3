@@ -23,6 +23,7 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust). built w
 - **maps:** the game's own maps and pins, w/ waypoints, quest markers, traders, magic items and people. drag, zoom, click a pin to see what's there. locations on item and quest pages open the map at that spot
 - **quests:** every ending w/ its xp and rewards, and which line gets u there. what to aim for in most act 1 quests, w/ the reason. step by step w/ who to talk to, where, and what to answer. endings stay hidden till u click
 - **conversations:** read them in order, w/ who says what, every answer, what it changes, who likes it and by how much, and what happens if u pass or fail the roll
+- **voice lines:** play any recorded line next to its text, or a whole part in a row. english only, straight from ur install
 - **easy to miss:** things on a timer, and the bonus xp stuff the journal never tells u about
 - **builds:** a level 1 to 12 plan for all 10 companions. the app works out the damage itself from ur game files: best weapons u can get by each act, damage per turn vs any AC, and every class split compared
 - **honour mode** switch, and what it changes on each page
@@ -59,6 +60,8 @@ if it doesn't find the game by itself, paste the folder's path at the top right 
 to test against a real install: `BG3_PATH="D:\...\Baldurs Gate 3" cargo test`
 
 the map images are read w/ a reader based on [lslib](https://github.com/Norbyte/lslib) (MIT)'s notes on the format.
+
+voice lines are decoded w/ [ww2ogg-rs](https://github.com/coconutbird/ww2ogg-rs) (BSD) and [lewton](https://github.com/RustAudio/lewton) (MIT).
 
 ## license
 

@@ -40,10 +40,19 @@ pub struct Quest {
     pub parent: String,
 }
 
+/// A spoken line.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Said {
+    pub who: String,
+    pub text: String,
+    /// to find its recording
+    pub line: crate::voice::Line,
+}
+
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Outcome {
-    /// what's said next: (who, line)
-    pub replies: Vec<(String, String)>,
+    /// what's said next
+    pub replies: Vec<Said>,
     pub approval: Vec<(String, i32)>,
     /// (quest, step)
     pub steps: Vec<(usize, usize)>,
@@ -101,8 +110,8 @@ pub struct Talk {
 
 /// A point where the player gets to answer.
 pub struct Part {
-    /// what was just said: (who, line)
-    pub scene: Vec<(String, String)>,
+    /// what was just said
+    pub scene: Vec<Said>,
     /// the answers that lead here from the start
     pub from: Vec<String>,
     /// its choices
@@ -116,7 +125,7 @@ impl Talk {
     }
     /// The first thing anyone says, to tell conversations apart.
     pub fn opening(&self) -> &str {
-        self.parts.iter().flat_map(|p| &p.scene).map(|l| l.1.as_str()).find(|l| l.len() > 8).unwrap_or("")
+        self.parts.iter().flat_map(|p| &p.scene).map(|l| l.text.as_str()).find(|l| l.len() > 8).unwrap_or("")
     }
 }
 
@@ -145,6 +154,11 @@ pub struct Quests {
 }
 
 impl Quests {
+    /// Text ids of every line shown.
+    pub fn lines(&self) -> HashSet<String> {
+        let replies = self.talks.iter().flat_map(|t| &t.choices).flat_map(|c| c.good.replies.iter().chain(&c.bad.replies));
+        self.talks.iter().flat_map(|t| &t.parts).flat_map(|p| &p.scene).chain(replies).map(|s| s.line.0.clone()).collect()
+    }
     pub fn quest(&self, id: &str) -> Option<usize> {
         self.quests.iter().position(|q| q.id == id)
     }
@@ -634,6 +648,8 @@ struct Line {
     tags: Vec<String>,
     /// flags that have to be on
     needs: Vec<String>,
+    /// id of the text, which the recordings go by
+    handle: String,
     /// index into the speakers
     who: i32,
     /// only said if that companion is around
@@ -645,7 +661,7 @@ fn talk(file: &str, nodes: &[Node], k: &Known) -> Option<Talk> {
     let mut order: Vec<String> = vec![];
     let mut owner: Vec<Option<usize>> = vec![None; nodes.len()];
     let mut speakers: Vec<String> = vec![];
-    let mut voices: HashMap<i32, String> = HashMap::new();
+    let mut voices: HashMap<i32, (String, String)> = HashMap::new(); // name, id
     let mut place = None;
     for (i, n) in nodes.iter().enumerate() {
         if n.id == "node" {
@@ -677,7 +693,7 @@ fn talk(file: &str, nodes: &[Node], k: &Known) -> Option<Talk> {
                 let known = SPEAKERS.iter().find(|x| x.0 == g).map(|x| x.1.to_string());
                 let Some(name) = known.or_else(|| k.names.get(g).map(|p| p.name.clone())).filter(|s| !s.is_empty()) else { continue };
                 if let Ok(i) = n.get("index").parse() {
-                    voices.insert(i, name.clone());
+                    voices.insert(i, (name.clone(), g.replace('-', "")));
                 }
                 if place.is_none() && !k.companions.contains(&name) {
                     place = k.names.get(g).filter(|p| !p.area.is_empty()).cloned();
@@ -699,7 +715,10 @@ fn talk(file: &str, nodes: &[Node], k: &Known) -> Option<Talk> {
         };
         match n.id.as_str() {
             "child" => l.children.push(n.get("UUID").to_string()),
-            "TagText" if l.text.is_empty() => l.text = named(&k.c.say(n.get("TagText"), "")),
+            "TagText" if l.text.is_empty() => {
+                l.text = named(&k.c.say(n.get("TagText"), ""));
+                l.handle = n.get("TagText").split(';').next().unwrap_or("").to_string();
+            }
             "flag" => {
                 let (Some(group), Some(set)) = (above(1), above(2)) else { continue };
                 let on = matches!(n.get("value"), "1" | "True" | "true");
@@ -753,7 +772,7 @@ fn talk(file: &str, nodes: &[Node], k: &Known) -> Option<Talk> {
                     from.push(l.text.clone());
                 }
             } else if from.is_empty() && !l.text.is_empty() && !l.aside && scene.len() < 4 {
-                scene.push((t.voice(l), l.text.clone()));
+                scene.push(t.said(l));
             }
             p = trail[i].1;
         }
@@ -860,7 +879,7 @@ fn take(l: &Line, k: &Known, out: &mut Outcome) {
 
 struct Tree<'a> {
     lines: &'a HashMap<String, Line>,
-    voices: &'a HashMap<i32, String>,
+    voices: &'a HashMap<i32, (String, String)>,
 }
 
 impl<'a> Tree<'a> {
@@ -893,11 +912,12 @@ impl<'a> Tree<'a> {
         }
         v
     }
-    fn voice(&self, l: &Line) -> String {
-        match l.who {
-            -666 => "Narrator".into(),
+    fn said(&self, l: &Line) -> Said {
+        let (who, id) = match l.who {
+            -666 => ("Narrator".into(), "NARRATOR".into()),
             w => self.voices.get(&w).cloned().unwrap_or_default(),
-        }
+        };
+        Said { who, text: l.text.clone(), line: (l.handle.clone(), id) }
     }
     /// The lines right after a choice, and where the player answers next.
     fn follow(&self, from: &str, hubs: &HashMap<&str, usize>, out: &mut Outcome) {
@@ -905,7 +925,7 @@ impl<'a> Tree<'a> {
         for step in 0..14 {
             let l = self.shown(id);
             if step > 0 && !l.text.is_empty() && !l.aside && out.replies.len() < 3 {
-                out.replies.push((self.voice(l), l.text.clone()));
+                out.replies.push(self.said(l));
             }
             if let Some(h) = hubs.get(id.as_str()) {
                 out.next = Some(*h);

@@ -1312,16 +1312,6 @@ fn short(s: &str, n: usize) -> String {
     format!("{}...", cut.rsplit_once(' ').map_or(cut.as_str(), |x| x.0).trim_end_matches([',', '.', ' ']))
 }
 
-/// "Name: what they say"
-fn spoken(ui: &mut Ui, who: &str, line: &str) {
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        let who = if who.is_empty() { "They" } else { who };
-        ui.label(RichText::new(format!("{who}:")).strong().color(GOLD));
-        ui.label(if who == "Narrator" { RichText::new(line).italics() } else { RichText::new(line) });
-    });
-}
-
 fn paid(xp: Option<(i32, i32)>) -> String {
     match xp {
         Some((a, b)) if a == b => format!("{a} XP"),
@@ -1368,6 +1358,53 @@ impl App {
             let open = talk.opening();
             if !open.is_empty() {
                 ui.label(RichText::new(format!("starts with \"{}\"", short(open, 60))).size(12.5).color(DIM));
+            }
+        });
+    }
+
+    /// "Name: what they say", with a button that plays it. `most` cuts long ones.
+    fn said(&mut self, ui: &mut Ui, s: &quests::Said, most: usize) {
+        let playing = self.voice.as_ref().and_then(|v| v.now()).is_some_and(|n| n == s.line.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            if let Some(v) = self.voice.as_ref().filter(|v| v.has.contains(&s.line.0)) {
+                let icon = RichText::new(if playing { "⏹" } else { "▶" }).size(11.0).color(GOLD);
+                if ui.add(egui::Button::new(icon).small()).on_hover_text(if playing { "Stop" } else { "Play this line" }).clicked() {
+                    if playing { v.stop() } else { v.play(vec![s.line.clone()]) }
+                }
+            }
+            let who = if s.who.is_empty() { "They" } else { &s.who };
+            ui.label(RichText::new(format!("{who}:")).strong().color(GOLD));
+            let mut text = RichText::new(short(&s.text, most));
+            if s.who == "Narrator" {
+                text = text.italics();
+            }
+            ui.label(if playing { text.color(Color32::from_rgb(255, 226, 160)) } else { text });
+        });
+    }
+
+    fn sound_bar(&mut self, ui: &mut Ui) {
+        let Some(v) = &mut self.voice else {
+            let text = match &self.no_voice {
+                Some(e) => format!("No voice lines: {e}"),
+                None if self.finding.is_some() => "Finding the voice lines...".into(),
+                None => return,
+            };
+            ui.label(RichText::new(text).size(12.5).color(DIM));
+            return;
+        };
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Voice volume").size(12.5).color(DIM));
+            let mut percent = self.volume * 100.0;
+            if ui.add(egui::Slider::new(&mut percent, 0.0..=100.0).fixed_decimals(0).suffix("%")).changed() {
+                self.volume = percent / 100.0;
+                v.volume = self.volume;
+            }
+            if v.now().is_some() && ui.button("Stop").clicked() {
+                v.stop();
+            }
+            if let Some(e) = v.error() {
+                ui.label(RichText::new(e).size(12.5).color(BAD));
             }
         });
     }
@@ -1437,7 +1474,7 @@ impl App {
                         continue;
                     }
                     match part.scene.last() {
-                        Some((who, line)) => spoken(ui, who, &short(line, 160)),
+                        Some(line) => self.said(ui, line, 160),
                         None if !part.from.is_empty() => {
                             ui.label(RichText::new(format!("After you say \"{}\"", short(&part.from[part.from.len() - 1], 90))).color(DIM));
                         }
@@ -1513,6 +1550,7 @@ impl App {
                 }
             });
         }
+        self.sound_bar(ui);
         let real = |s: &&quests::Step| !s.text.is_empty() || !s.note.is_empty();
         let timers: Vec<&str> = advice::TIMERS.iter().filter(|t| t.1 == id).map(|t| t.2).collect();
         if !timers.is_empty() || x.steps.iter().any(|s| s.missed && s.closes) {
@@ -1611,8 +1649,8 @@ impl App {
 
     /// What an answer leads to. `number` gives the shown number of a part.
     fn outcome(&mut self, ui: &mut Ui, q: &Quests, o: &Outcome, number: &dyn Fn(usize) -> Option<usize>) {
-        for (who, line) in &o.replies {
-            spoken(ui, who, line);
+        for line in &o.replies {
+            self.said(ui, line, usize::MAX);
         }
         if !o.approval.is_empty() {
             ui.horizontal_wrapped(|ui| {
@@ -1663,6 +1701,7 @@ impl App {
             self.talk_place(ui, q, n);
         });
         ui.checkbox(&mut self.every_answer, "Show every answer, also the ones that change nothing");
+        self.sound_bar(ui);
 
         let matters = |p: &quests::Part| t.choices[p.first..p.first + p.len].iter().any(|c| c.good.matters() || c.bad.matters());
         let shown: Vec<usize> = (0..t.parts.len()).filter(|p| t.parts[*p].len > 0 && (self.every_answer || matters(&t.parts[*p]))).collect();
@@ -1673,14 +1712,22 @@ impl App {
             let top = all.iter().map(|c| c.good.liked()).max().unwrap_or(0);
             ui.add_space(14.0);
             ui.separator();
-            ui.label(RichText::new(format!("Part {}", number(*p).unwrap_or(0))).strong().size(15.0).color(GOLD));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("Part {}", number(*p).unwrap_or(0))).strong().size(15.0).color(GOLD));
+                let lines: Vec<_> = part.scene.iter().map(|s| s.line.clone()).collect();
+                if let Some(v) = self.voice.as_ref().filter(|v| lines.iter().filter(|l| v.has.contains(&l.0)).count() > 1)
+                    && ui.small_button("▶ Play all").clicked()
+                {
+                    v.play(lines);
+                }
+            });
             if !part.from.is_empty() {
                 let way: Vec<String> = part.from.iter().rev().take(3).rev().map(|f| format!("\"{}\"", short(f, 70))).collect();
                 let more = if part.from.len() > 3 { "... then " } else { "" };
                 ui.label(RichText::new(format!("You get here by saying {more}{}", way.join(", then "))).size(12.5).color(DIM));
             }
-            for (who, line) in &part.scene {
-                spoken(ui, who, line);
+            for line in &part.scene {
+                self.said(ui, line, usize::MAX);
             }
             ui.add_space(4.0);
             for (i, c) in all.iter().enumerate() {

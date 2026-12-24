@@ -1,15 +1,17 @@
 [package]
 name = "bg3"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 
 [dependencies]
 bcdec_rs = "0.2.1"
 eframe = "0.38.1"
+lewton = "0.10.2"
 lz4_flex = "0.14.2"
 miniz_oxide = "0.8.9"
 roxmltree = "0.21.3"
+ww2ogg = "0.1.0"
 
 [profile.release]
 opt-level = 3
