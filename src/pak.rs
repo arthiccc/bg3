@@ -46,7 +46,7 @@ fn wanted(name: &str) -> bool {
     let level = |s: &str| name.ends_with(&format!("/{s}/_merged.lsf"));
     name.starts_with("Localization/English/")
         || (name.starts_with("Mods/")
-            && (name.contains("/Localization/") || name.contains("/Story/RawFiles/Goals/") || ["Items", "Characters", "Triggers", "LevelTemplates"].iter().any(|s| level(s))))
+            && (name.contains("/Localization/") || name.contains("/Story/RawFiles/Goals/") || name.contains("/Story/Journal/") || name.contains("/Story/DialogsBinary/") || ["Items", "Characters", "Triggers", "LevelTemplates"].iter().any(|s| level(s))))
         || (name.starts_with("Public/") && (!name.contains("/Assets/") || name.contains("/Assets/Textures/Icons/")))
 }
 
@@ -90,6 +90,11 @@ impl Paks {
         let mut v: Vec<&str> = self.files.keys().map(String::as_str).filter(|n| n.starts_with(prefix) && n.ends_with(suffix)).collect();
         v.sort();
         v
+    }
+
+    /// Sorted by where they sit in the paks. Much quicker to read from a hard disk.
+    pub fn disk_order(&self, names: &mut [String]) {
+        names.sort_by_key(|n| self.files.get(n).map(|e| (e.pak, e.part, e.at)));
     }
 
     pub fn has(&self, name: &str) -> bool {

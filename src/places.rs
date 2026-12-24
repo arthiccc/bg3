@@ -71,12 +71,24 @@ pub struct Places {
     /// character stats -> (shown name, icon, level, place)
     pub people: HashMap<String, Vec<(String, String, String, u32)>>,
     pub warnings: Vec<String>,
+    /// loot tables with no owner in the level files, until the journal explains them
+    by_table: HashMap<String, u32>,
 }
 
 impl Places {
     /// Sure sources, unsorted. For filtering the whole list quickly.
     pub fn sure(&self, id: &str) -> impl Iterator<Item = &Place> {
         self.items.get(id).into_iter().flatten().filter(|f| f.chance.is_some_and(|c| c > 0.999)).map(|f| &self.places[f.place as usize])
+    }
+
+    /// Gives quest rewards their journal titles.
+    pub fn name_quests(&mut self, tables: &HashMap<String, String>) {
+        for (t, name) in tables {
+            if let Some(p) = self.by_table.get(t).map(|i| &mut self.places[*i as usize]) {
+                p.how = How::Quest;
+                p.who.clone_from(name);
+            }
+        }
     }
 
     /// Best sources first. `category` is the item's ObjectCategory.
@@ -110,16 +122,32 @@ struct Subtable {
 }
 
 #[derive(Default)]
-struct Tables(HashMap<String, Vec<Subtable>>);
+pub struct Tables(HashMap<String, Vec<Subtable>>);
 
 /// What a table gives: an item, or anything of a category.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
-enum Drop {
+pub enum Drop {
     Item(String),
     Category(String),
 }
 
-type Drops = HashMap<Drop, (f64, u32)>;
+#[derive(Default)]
+pub struct Drops(HashMap<Drop, (f64, u32)>);
+
+impl Drops {
+    /// Named items and their chance.
+    pub fn items(&self) -> impl Iterator<Item = (&str, f64)> {
+        self.0.iter().filter_map(|(d, (p, _))| if let Drop::Item(id) = d { Some((id.as_str(), *p)) } else { None })
+    }
+}
+
+/// What reading the quests needs afterwards.
+pub struct Rest {
+    pub paks: Paks,
+    pub tables: Tables,
+    /// character guid -> shown name
+    pub names: HashMap<String, String>,
+}
 
 impl Tables {
     fn add(&mut self, src: &str) {
@@ -166,11 +194,11 @@ impl Tables {
         done(&name, open, merge);
     }
 
-    fn drops(&self, table: &str, memo: &mut HashMap<String, Arc<Drops>>, depth: u32) -> Arc<Drops> {
+    pub fn drops(&self, table: &str, memo: &mut HashMap<String, Arc<Drops>>, depth: u32) -> Arc<Drops> {
         if let Some(d) = memo.get(table) {
             return d.clone();
         }
-        let mut out = Drops::new();
+        let mut out: HashMap<Drop, (f64, u32)> = HashMap::new();
         // two chances at the same thing add up as "at least one"
         let mut put = |d: Drop, p: f64, from: u32| {
             let e = out.entry(d).or_insert((0.0, from));
@@ -192,7 +220,7 @@ impl Tables {
                 if let Some(id) = name.strip_prefix("I_") {
                     put(Drop::Item(id.to_string()), p, s.from_level);
                 } else if let Some(t) = name.strip_prefix("T_") {
-                    for (d, (q, from)) in self.drops(t, memo, depth + 1).iter() {
+                    for (d, (q, from)) in self.drops(t, memo, depth + 1).0.iter() {
                         put(d.clone(), p * q, (*from).max(s.from_level));
                     }
                 } else {
@@ -200,7 +228,7 @@ impl Tables {
                 }
             }
         }
-        let out = Arc::new(out);
+        let out = Arc::new(Drops(out));
         if depth < 12 {
             memo.insert(table.to_string(), out.clone());
         }
@@ -394,7 +422,7 @@ impl Area {
 }
 
 /// The guids in a script line: "S_GLO_Dammon_4b1b5b4c-...." -> "4b1b5b4c-..."
-fn guids(line: &str) -> impl Iterator<Item = &str> {
+pub fn guids(line: &str) -> impl Iterator<Item = &str> {
     line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '\'')).filter_map(|w| {
         let g = w.get(w.len().checked_sub(36)?..)?;
         (g.bytes().enumerate().all(|(i, b)| if matches!(i, 8 | 13 | 18 | 23) { b == b'-' } else { b.is_ascii_hexdigit() })).then_some(g)
@@ -469,7 +497,7 @@ impl World<'_> {
 }
 
 /// "Act1_DEN_GoblinHunt" -> ("Act 1", "DEN Goblin Hunt")
-fn goal(file: &str) -> (&'static str, String) {
+pub fn goal(file: &str) -> (&'static str, String) {
     let name = file.rsplit('/').next().unwrap_or(file).trim_end_matches(".txt");
     let act = [("Act0", "Prologue"), ("TUT", "Prologue"), ("Act1", "Act 1"), ("Act2b", "Between act 2 and 3"), ("Act2", "Act 2"), ("Act3c", "Epilogue"), ("Act3", "Act 3")];
     let found = act.into_iter().find(|a| name.starts_with(a.0));
@@ -477,7 +505,7 @@ fn goal(file: &str) -> (&'static str, String) {
     (found.map_or("", |a| a.1), text::words(rest))
 }
 
-pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<Places, String> {
+pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), String> {
     let paks = Paks::open(&data_folder(folder).ok_or("The game folder is gone")?)?;
     let mut w = World { paks: &paks, warnings: vec![], seen: HashMap::new() };
     let mut out = Places::default();
@@ -690,6 +718,7 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<Places, String> 
         let name = text::words(&t.split_once('_').map_or(t.as_str(), |x| x.1).replace("Reward", "").replace("Quest", ""));
         out.places.push(Place { how: if quest { How::Quest } else { How::Table }, who: name.trim().trim_end_matches(" For").to_string(), act, area: String::new(), at: None, event: false, roams: false });
         let place = out.places.len() as u32 - 1;
+        out.by_table.insert(t.clone(), place);
         put(&mut out, &tables.drops(t, &mut memo, 0), place);
     }
 
@@ -706,11 +735,12 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<Places, String> 
         }
     }
     out.warnings = w.warnings;
-    Ok(out)
+    let names = everyone.into_iter().map(|(g, p)| (g, p.0)).collect();
+    Ok((out, Rest { paks, tables, names }))
 }
 
 fn put(out: &mut Places, drops: &Drops, place: u32) {
-    for (d, (chance, from_level)) in drops {
+    for (d, (chance, from_level)) in &drops.0 {
         let from_level = *from_level;
         match d {
             Drop::Item(id) => out.items.entry(id.clone()).or_default().push(Find { place, chance: Some(*chance), from_level }),
@@ -742,12 +772,12 @@ mod tests {
         let mut t = Tables::default();
         t.add("new treasuretable \"Sub\"\nnew subtable \"1,1\"\nobject category \"I_A\",1,0,0,0\nobject category \"I_B\",3,0,0,0\nnew treasuretable \"Main\"\nnew subtable \"-1\"\nobject category \"I_Sure\",1,0\nobject category \"T_Sub\",1,0\nnew subtable \"0,1;2,1\"\nStartLevel \"5\"\nobject category \"I_C\",1,0\nobject category \"Scrolls\",1,0");
         let d = t.drops("Main", &mut HashMap::new(), 0);
-        let get = |id: &str| d[&Drop::Item(id.into())];
+        let get = |id: &str| d.0[&Drop::Item(id.into())];
         assert_eq!(get("Sure"), (1.0, 0));
         assert!((get("A").0 - 0.25).abs() < 1e-9 && (get("B").0 - 0.75).abs() < 1e-9);
         // half the time two draws from two things
         assert!((get("C").0 - 0.375).abs() < 1e-9 && get("C").1 == 5);
-        assert!(d.contains_key(&Drop::Category("Scrolls".into())));
+        assert!(d.0.contains_key(&Drop::Category("Scrolls".into())));
     }
 
     #[test]

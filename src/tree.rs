@@ -75,8 +75,8 @@ pub fn lsf(b: &[u8]) -> Result<Vec<Node>, String> {
     }
     b.take(4)?;
     let siblings = b.u32()? == 1;
+    // the second section, names of key attributes, comes last and isn't needed
     let mut strings = Bytes(b.take(size[0])?);
-    b.take(size[1])?;
     let (mut nodes, mut attrs, mut values) = (Bytes(b.take(size[2])?), Bytes(b.take(size[3])?), Bytes(b.take(size[4])?));
     let whole = values.0;
 

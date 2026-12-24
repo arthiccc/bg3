@@ -1,6 +1,7 @@
 //! Baldur's Gate 3 items, spells, classes and creatures, read from the local
 //! game files.
 
+mod advice;
 mod builds;
 mod calc;
 mod db;
@@ -8,6 +9,7 @@ mod minmax;
 mod pages;
 mod pak;
 mod places;
+mod quests;
 mod search;
 mod stats;
 mod steam;
@@ -23,6 +25,7 @@ use eframe::egui::{self, Color32, RichText, TextureHandle};
 use calc::Edge;
 use db::{Db, Rarity};
 use places::Places;
+use quests::Quests;
 
 const GOLD: Color32 = Color32::from_rgb(222, 184, 110);
 const DIM: Color32 = Color32::from_gray(150);
@@ -45,13 +48,23 @@ enum Tab {
     Classes,
     Feats,
     Creatures,
+    Quests,
     Builds,
     Compare,
 }
 
+/// The lists of the Quests tab.
+#[derive(PartialEq, Clone, Copy, Debug, Default)]
+enum View {
+    #[default]
+    Quests,
+    Talks,
+    Missable,
+}
+
 impl Tab {
-    const ALL: [(Tab, &'static str); 7] =
-        [(Tab::Items, "Items"), (Tab::Spells, "Spells"), (Tab::Classes, "Classes"), (Tab::Feats, "Feats"), (Tab::Creatures, "Creatures"), (Tab::Builds, "Builds"), (Tab::Compare, "Compare")];
+    const ALL: [(Tab, &'static str); 8] =
+        [(Tab::Items, "Items"), (Tab::Spells, "Spells"), (Tab::Classes, "Classes"), (Tab::Feats, "Feats"), (Tab::Creatures, "Creatures"), (Tab::Quests, "Quests"), (Tab::Builds, "Builds"), (Tab::Compare, "Compare")];
 }
 
 #[derive(PartialEq, Clone, Copy, Debug)]
@@ -90,6 +103,10 @@ struct Filter {
     act: String,
     /// whether item locations are in, so the list is redone when they arrive
     places: bool,
+    quests: bool,
+    view: View,
+    /// companion whose approval matters
+    who: String,
 }
 
 /// The attack calculator's fields.
@@ -116,6 +133,16 @@ struct Open {
     subclass: Option<usize>,
     feat: usize,
     build: usize,
+    view: View,
+    quest: Option<String>,
+    talk: usize,
+    area: usize,
+}
+
+/// What the background thread reads, in this order.
+enum Part {
+    Places(Places),
+    Quests(Box<Quests>),
 }
 
 struct App {
@@ -123,7 +150,7 @@ struct App {
     db: Option<Db>,
     loading: Option<Receiver<Result<Db, String>>>,
     /// the level files, read after everything else is on screen
-    finding: Option<Receiver<Result<Places, String>>>,
+    finding: Option<Receiver<Result<Part, String>>>,
     error: Option<String>,
     sheets: Vec<TextureHandle>,
     /// where the open item is
@@ -137,6 +164,8 @@ struct App {
     compare: Vec<String>,
     attack: Attack,
     ranks: Option<pages::Ranks>,
+    /// quest endings open by themselves
+    spoilers: bool,
 }
 
 impl App {
@@ -178,6 +207,9 @@ impl App {
                 unnamed: false,
                 act: String::new(),
                 places: false,
+                quests: false,
+                view: View::Quests,
+                who: String::new(),
             },
             made: None,
             rows: vec![],
@@ -186,6 +218,7 @@ impl App {
             compare: vec![],
             attack: Attack { ability: 3, proficiency: 2, hit: 0, damage: 0, ac: 15, crit: 20, edge: Edge::None, attacks: 1, both_hands: false },
             ranks: None,
+            spoilers: cc.storage.and_then(|s| s.get_string("spoilers")).is_some_and(|s| s == "1"),
         };
         if !app.path.is_empty() {
             app.load(&cc.egui_ctx);
@@ -200,6 +233,7 @@ impl App {
         self.loading = Some(rx);
         self.finding = None;
         self.f.places = false;
+        self.f.quests = false;
         std::thread::spawn(move || {
             tx.send(Db::load(&path)).ok();
             ctx.request_repaint();
@@ -214,15 +248,27 @@ impl App {
             Err(TryRecvError::Empty) => None,
         });
         if let (Some(found), Some(db)) = (found, &mut self.db) {
-            self.finding = None;
             match found {
-                Ok(p) => {
+                Ok(Part::Quests(q)) => {
+                    self.finding = None;
+                    if let Some(p) = &mut db.places {
+                        p.name_quests(&q.tables);
+                    }
+                    db.warnings.extend(q.warnings.iter().cloned());
+                    db.quests = Some(*q);
+                    self.found = None;
+                    self.f.quests = true;
+                }
+                Ok(Part::Places(p)) => {
                     db.add_places(p);
                     self.found = None;
                     self.ranks = None;
                     self.f.places = true;
                 }
-                Err(e) => db.warnings.push(format!("Item locations: {e}")),
+                Err(e) => {
+                    self.finding = None;
+                    db.warnings.push(format!("Item locations and quests: {e}"));
+                }
             }
         }
         let Some(done) = self.loading.as_ref().and_then(|rx| match rx.try_recv() {
@@ -248,8 +294,22 @@ impl App {
                 self.finding = Some(rx);
                 std::thread::spawn(move || {
                     let found = places::load(&path, &common, &rules);
+                    let ids = rules.items.iter().map(|i| i.id.clone()).collect();
                     drop(rules); // so the app can change it again
-                    tx.send(found).ok();
+                    let rest = match found {
+                        Ok((p, rest)) => {
+                            tx.send(Ok(Part::Places(p))).ok();
+                            rest
+                        }
+                        Err(e) => {
+                            tx.send(Err(e)).ok();
+                            ctx.request_repaint();
+                            return;
+                        }
+                    };
+                    ctx.request_repaint();
+                    let q = quests::load(&rest.paks, &common, &ids, &rest.tables, &rest.names);
+                    tx.send(Ok(Part::Quests(Box::new(q)))).ok();
                     ctx.request_repaint();
                 });
                 self.db = Some(db);
@@ -268,6 +328,7 @@ impl App {
         let Ok(v) = std::env::var("BG3_OPEN") else { return };
         let (tab, id) = v.split_once('/').unwrap_or((&v, ""));
         self.f.tab = Tab::ALL.into_iter().find(|t| t.1 == tab).map_or(Tab::Items, |t| t.0);
+        self.spoilers = std::env::var("BG3_SPOILERS").is_ok();
         self.f.honour = std::env::var("BG3_HONOUR").is_ok();
         match self.f.tab {
             Tab::Items => self.open.item = Some(id.into()),
@@ -279,6 +340,11 @@ impl App {
                 self.open.subclass = sub.parse().ok();
             }
             Tab::Feats => self.open.feat = id.parse().unwrap_or(0),
+            Tab::Quests => match id.split_once(':') {
+                Some(("talk", n)) => (self.open.view, self.open.talk) = (View::Talks, n.parse().unwrap_or(0)),
+                Some((_, n)) => (self.open.view, self.open.area) = (View::Missable, n.parse().unwrap_or(0)),
+                None => self.open.quest = Some(id.into()),
+            },
             Tab::Builds => self.open.build = id.parse().unwrap_or(0),
             Tab::Compare => self.compare = id.split(',').map(String::from).collect(),
         }
@@ -341,6 +407,7 @@ impl App {
 impl eframe::App for App {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         storage.set_string("path", self.path.clone());
+        storage.set_string("spoilers", if self.spoilers { "1" } else { "0" }.into());
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {

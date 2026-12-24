@@ -302,7 +302,7 @@ mod tests {
         let Ok(path) = std::env::var("BG3_PATH") else { return };
         let path = std::path::Path::new(&path);
         let db = crate::db::Db::load(path).unwrap();
-        let p = crate::places::load(path, &db.common, &db.normal).unwrap();
+        let p = crate::places::load(path, &db.common, &db.normal).unwrap().0;
         for (who, from, keep, style, score) in [
             ("two-hander", &["Fighter", "Barbarian", "Rogue", "Paladin", "Ranger"][..], ("Fighter", 5), Style::TwoHanded, 17),
             ("bow", &["Fighter", "Ranger", "Rogue"][..], ("Rogue", 3), Style::Bow, 17),

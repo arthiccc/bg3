@@ -233,6 +233,7 @@ pub struct Db {
     pub common: Arc<Common>,
     /// comes in after the rest
     pub places: Option<Places>,
+    pub quests: Option<crate::quests::Quests>,
 }
 
 /// The Data folder, whether `p` is the game folder, Data itself or bin.
@@ -436,7 +437,7 @@ impl Db {
 
         let (icons, sheets) = icons(&mut src);
         let warnings = src.warnings;
-        Ok(Db { normal: Arc::new(normal), honour: Arc::new(honour), classes, feats, icons, sheets, warnings, common: Arc::new(common), places: None })
+        Ok(Db { normal: Arc::new(normal), honour: Arc::new(honour), classes, feats, icons, sheets, warnings, common: Arc::new(common), places: None, quests: None })
     }
 
     pub fn rules(&self, honour: bool) -> &Rules {
@@ -1085,7 +1086,7 @@ mod tests {
         assert!(!db.honour_changes("Character", "GLO_Raphael").is_empty());
 
         let t = std::time::Instant::now();
-        let p = crate::places::load(Path::new(&path), &db.common, &db.normal).unwrap();
+        let p = crate::places::load(Path::new(&path), &db.common, &db.normal).unwrap().0;
         println!("places in {:?}: {}", t.elapsed(), p.places.len());
         assert!(p.warnings.is_empty(), "{:?}", p.warnings);
         let r = &db.normal;

@@ -6,7 +6,7 @@ one exe, no install. needs bg3 on the same pc.
 
 [![build](https://github.com/arthiccc/bg3/actions/workflows/build.yml/badge.svg)](https://github.com/arthiccc/bg3/actions/workflows/build.yml)
 
-**bg3 items, spells, classes and enemies. offline. one exe.**
+**bg3 items, spells, classes, enemies and quests. offline. one exe.**
 
 ur install already has all the data, so this just reads it. no server, no account, works w/o internet. it never writes to the game folder.
 
@@ -20,6 +20,9 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust). built w
 - **spells:** damage, saves, range, upcasting, which classes learn it and at what level, which items give it
 - **classes:** what all 12 classes and their subclasses get, level by level. feats too
 - **enemies:** hp on every difficulty, resistances, immunities, features
+- **quests:** every ending w/ its xp and rewards, and which line gets u there. what to aim for in most act 1 quests, w/ the reason. endings stay hidden till u click
+- **conversations:** every choice that changes approval or a quest, who likes it and by how much, and the roll it needs
+- **easy to miss:** things on a timer, and the bonus xp stuff the journal never tells u about
 - **builds:** a level 1 to 12 plan for all 10 companions. the app works out the damage itself from ur game files: best weapons u can get by each act, damage per turn vs any AC, and every class split compared
 - **honour mode** switch, and what it changes on each page
 - **compare** up to 6 weapons or armour pieces side by side
@@ -29,12 +32,16 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust). built w
 
 ![where an item is](docs/where.png)
 
+![quest page](docs/quest.png)
+
 ![companion build](docs/build.png)
 
 ## not in it yet
 
 - some items have no source in the files. those are given in a conversation or never used, and the page says so
-- quest rewards show the quest's internal name, not its journal title
+- recommended endings for act 2 and 3. those quests show everything else already
+- some quest endings don't show what sets them off, cuz the scripts do it in a way the app can't follow. a choice can also list things that only happen if u did something earlier
+- the timers are from [bg3.wiki](https://bg3.wiki/wiki/Time-sensitive_activities), not the game files
 - some creatures only have an internal name
 - the build maths counts dice, bonuses and class rules, not item effects that are only written as text. what's in and out is listed on the page
 - an enemy's final AC. it shows the value in the files, before dex and gear

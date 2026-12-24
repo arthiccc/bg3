@@ -7,7 +7,8 @@ use crate::calc::{self, Edge};
 use crate::db::{Class, Creature, Db, Item, Level, Rarity, Rules, Spell};
 use crate::minmax::{self, Damage, Split, Style};
 use crate::places::{Find, How, Place, Places};
-use crate::{App, DIM, GOLD, GOOD, Kind, Sort, Tab, search, text};
+use crate::quests::{self, ACTS, Outcome, Quests, region};
+use crate::{App, DIM, GOLD, GOOD, Kind, Sort, Tab, View, advice, search, text};
 
 /// The min-max tables of the open build. Kept, since they go through every weapon.
 pub struct Ranks {
@@ -115,6 +116,7 @@ impl App {
 
     pub fn pages(&mut self, ui: &mut Ui, db: &Db) {
         let r = db.rules(self.f.honour);
+        self.f.view = self.open.view;
         if self.f.tab != Tab::Compare {
             egui::Panel::left("list").default_size(330.0).size_range(260.0..=460.0).show(ui, |ui| self.list(ui, db, r));
         }
@@ -128,6 +130,7 @@ impl App {
                     Tab::Classes => self.class_page(ui, db, r),
                     Tab::Feats => self.feat_page(ui, db, r),
                     Tab::Creatures => self.creature_page(ui, db, r),
+                    Tab::Quests => self.quest_tab(ui, db),
                     Tab::Builds => self.build_page(ui, db, r),
                     Tab::Compare => self.compare_page(ui, db, r),
                 }
@@ -140,7 +143,11 @@ impl App {
 
     fn filters(&mut self, ui: &mut Ui, db: &Db, r: &Rules) {
         ui.add_space(6.0);
-        ui.add(egui::TextEdit::singleline(&mut self.f.query).hint_text(if self.f.tab == Tab::Items { "Search names, effects, traders, areas" } else { "Search names and effects" }).desired_width(f32::INFINITY));
+        ui.add(egui::TextEdit::singleline(&mut self.f.query).hint_text(match self.f.tab {
+            Tab::Items => "Search names, effects, traders, areas",
+            Tab::Quests => "Search titles, people, lines",
+            _ => "Search names and effects",
+        }).desired_width(f32::INFINITY));
         let combo = |ui: &mut Ui, id: &str, all: &str, value: &mut String, mut options: Vec<String>| {
             options.sort();
             options.dedup();
@@ -213,6 +220,27 @@ impl App {
                 });
                 ui.checkbox(&mut self.f.all_spells, "Also item, enemy and other actions");
             }
+            Tab::Quests => {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.open.view, View::Quests, "Quests");
+                    ui.selectable_value(&mut self.open.view, View::Talks, "Conversations");
+                    ui.selectable_value(&mut self.open.view, View::Missable, "Easy to miss");
+                });
+                ui.horizontal(|ui| {
+                    egui::ComboBox::from_id_salt("quest act").selected_text(if self.f.act.is_empty() { "Any act" } else { &self.f.act }).show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.f.act, String::new(), "Any act");
+                        for a in ACTS.iter().filter(|a| !a.is_empty()) {
+                            ui.selectable_value(&mut self.f.act, a.to_string(), *a);
+                        }
+                        ui.selectable_value(&mut self.f.act, SEVERAL.into(), SEVERAL);
+                    });
+                    if self.f.view == View::Talks {
+                        let all = ["Astarion", "Gale", "Halsin", "Jaheira", "Karlach", "Lae'zel", "Minsc", "Minthara", "Shadowheart", "Wyll"].map(String::from).to_vec();
+                        combo(ui, "who", "Anyone's approval", &mut self.f.who, all);
+                    }
+                });
+                ui.checkbox(&mut self.spoilers, "Show spoilers").on_hover_text("Open the endings without clicking each one");
+            }
             Tab::Creatures => {
                 ui.checkbox(&mut self.f.unnamed, "Also ones with only an internal name").on_hover_text("Some bosses get their name from the level they're placed in, which this app doesn't read yet");
             }
@@ -273,6 +301,36 @@ impl App {
                 .filter_map(|(n, c)| Some((score(&c.name, &c.id, &String::new)?, n)))
                 .collect(),
             Tab::Builds => BUILDS.iter().enumerate().filter_map(|(n, b)| Some((score(b.who, "", &|| format!("{} {}", b.title, b.steps.iter().map(|s| s.0).collect::<Vec<_>>().join(" ")))?, n))).collect(),
+            Tab::Quests => db.quests.as_ref().map_or(vec![], |z| {
+                let act = |a: &str| f.act.is_empty() || f.act == a || (f.act == SEVERAL && a.is_empty());
+                match f.view {
+                    View::Quests => {
+                        let mut v: Vec<(u32, usize)> = z
+                            .quests
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, x)| !x.title.is_empty() && !x.id.starts_with("HIDDEN") && !x.steps.is_empty() && act(x.act))
+                            .filter_map(|(n, x)| Some((score(&x.title, &x.id, &|| x.steps.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join("\n"))?, n)))
+                            .collect();
+                        v.sort_by_key(|x| (ACTS.iter().position(|a| *a == z.quests[x.1].act), &z.quests[x.1].title));
+                        v
+                    }
+                    View::Talks => z
+                        .talks
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, t)| act(t.act) && (f.who.is_empty() || t.choices.iter().any(|c| c.good.approval.iter().chain(&c.bad.approval).any(|a| a.0 == f.who))))
+                        .filter_map(|(n, t)| Some((score(&t.title, &t.id, &|| t.choices.iter().map(|c| c.say.as_str()).collect::<Vec<_>>().join("\n"))?, n)))
+                        .collect(),
+                    View::Missable => z
+                        .areas()
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, a)| act(a.0))
+                        .filter_map(|(n, a)| Some((score(&a.1, "", &|| z.extras.iter().filter(|e| e.act == a.0 && e.region == a.1).map(|e| e.text.as_str()).collect::<Vec<_>>().join("\n"))?, n)))
+                        .collect(),
+                }
+            }),
             Tab::Compare => vec![],
         };
         if f.tab == Tab::Items {
@@ -294,8 +352,9 @@ impl App {
         self.make_rows(db, r);
         ui.label(RichText::new(format!("{} shown", self.rows.len())).color(DIM).small());
         ui.separator();
+        let areas = if self.f.tab == Tab::Quests { db.quests.as_ref().map(|q| q.areas()).unwrap_or_default() } else { vec![] };
         let mut pick = None;
-        egui::ScrollArea::vertical().id_salt(("rows", self.f.tab as u8)).auto_shrink(false).show_rows(ui, ICON + 6.0, self.rows.len(), |ui, range| {
+        egui::ScrollArea::vertical().id_salt(("rows", self.f.tab as u8, self.f.view as u8)).auto_shrink(false).show_rows(ui, ICON + 6.0, self.rows.len(), |ui, range| {
             for n in &self.rows[range] {
                 let n = *n;
                 let (name, icon, note, color, on) = match self.f.tab {
@@ -315,6 +374,24 @@ impl App {
                     }
                     Tab::Classes => (db.classes[n].name.as_str(), "", format!("{} subclasses", db.classes[n].subclasses.len()), Color32::from_gray(225), self.open.class == n),
                     Tab::Feats => (db.feats[n].name.as_str(), "", String::new(), Color32::from_gray(225), self.open.feat == n),
+                    Tab::Quests => {
+                        let q = db.quests.as_ref().expect("has rows");
+                        let act = |a: &str| if a.is_empty() { SEVERAL.to_string() } else { a.to_string() };
+                        let plain = Color32::from_gray(225);
+                        match self.f.view {
+                            View::Quests => {
+                                let x = &q.quests[n];
+                                let color = if advice::advice(&x.id).is_some() { GOLD } else { plain };
+                                (x.title.as_str(), "", act(x.act), color, self.open.quest.as_ref() == Some(&x.id))
+                            }
+                            View::Talks => {
+                                let t = &q.talks[n];
+                                let short: String = t.about.chars().take(26).collect();
+                                (t.title.as_str(), "", if t.about == t.title { act(t.act) } else { short }, plain, self.open.talk == n)
+                            }
+                            View::Missable => (if areas[n].1.is_empty() { "Elsewhere" } else { areas[n].1.as_str() }, "", act(areas[n].0), plain, self.open.area == n),
+                        }
+                    }
                     Tab::Builds => (BUILDS[n].who, "", minmax_name(&BUILDS[n]), Color32::from_gray(225), self.open.build == n),
                     _ => {
                         let c = &r.creatures[n];
@@ -358,6 +435,11 @@ impl App {
                 Tab::Classes => (self.open.class, self.open.subclass) = (n, None),
                 Tab::Feats => self.open.feat = n,
                 Tab::Creatures => self.open.creature = Some((r.creatures[n].id.clone(), r.creatures[n].name.clone())),
+                Tab::Quests => match self.f.view {
+                    View::Quests => self.open.quest = db.quests.as_ref().map(|q| q.quests[n].id.clone()),
+                    View::Talks => self.open.talk = n,
+                    View::Missable => self.open.area = n,
+                },
                 Tab::Builds => self.open.build = n,
                 Tab::Compare => {}
             }
@@ -1118,6 +1200,343 @@ impl App {
                 self.visit(Tab::Items, |o| o.item = Some(id));
             }
             None => {}
+        }
+    }
+}
+
+const SEVERAL: &str = "Several acts";
+const BAD: Color32 = Color32::from_rgb(235, 120, 105);
+
+fn approval(ui: &mut Ui, o: &Outcome) {
+    for (who, n) in &o.approval {
+        ui.label(RichText::new(format!("{who} {n:+}")).size(12.5).color(if *n > 0 { GOOD } else { BAD }));
+    }
+}
+
+fn check(roll: &(String, Option<i32>)) -> String {
+    match roll.1 {
+        Some(d) => format!("{} DC {d}", roll.0),
+        None => format!("{} check", roll.0),
+    }
+}
+
+fn paid(xp: Option<(i32, i32)>) -> String {
+    match xp {
+        Some((a, b)) if a == b => format!("{a} XP"),
+        Some((a, b)) => format!("{a} to {b} XP by level"),
+        None => String::new(),
+    }
+}
+
+impl App {
+    /// A part that stays shut until it's clicked, unless spoilers are on.
+    fn secret(&self, ui: &mut Ui, title: &str, id: &str, body: impl FnOnce(&mut Ui)) {
+        ui.add_space(8.0);
+        egui::CollapsingHeader::new(RichText::new(title).strong().size(15.0).color(GOLD)).id_salt((title, id, self.spoilers)).default_open(self.spoilers).show(ui, body);
+    }
+
+    fn quest_tab(&mut self, ui: &mut Ui, db: &Db) {
+        let Some(q) = &db.quests else {
+            ui.add_space(20.0);
+            if self.finding.is_some() {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(RichText::new("Reading the journal and every conversation...").color(DIM));
+                });
+            } else {
+                ui.label(RichText::new("The quests couldn't be read").color(DIM));
+            }
+            return;
+        };
+        match self.f.view {
+            View::Quests => self.quest_page(ui, db, q),
+            View::Talks => self.talk_page(ui, q),
+            View::Missable => self.missable_page(ui, db, q),
+        }
+    }
+
+    fn talk_link(&mut self, ui: &mut Ui, q: &Quests, t: usize) {
+        let talk = &q.talks[t];
+        let name = if talk.about == talk.title { talk.title.clone() } else { format!("{} ({})", talk.title, talk.about) };
+        if ui.link(name).clicked() {
+            self.visit(Tab::Quests, |o| (o.view, o.talk) = (View::Talks, t));
+        }
+    }
+
+    fn rewards(&mut self, ui: &mut Ui, db: &Db, v: &[(String, f64)]) {
+        for (id, chance) in v {
+            let Some(i) = db.normal.item_at.get(id).map(|i| &db.normal.items[*i]) else { continue };
+            ui.horizontal(|ui| {
+                self.icon(ui, db, &i.icon, 22.0);
+                if ui.link(RichText::new(&i.name).color(rarity_color(i.rarity))).clicked() {
+                    self.f.kind = kind_of(i);
+                    self.visit(Tab::Items, |o| o.item = Some(i.id.clone()));
+                }
+                if *chance < 0.999 {
+                    ui.label(RichText::new(format!("{:.0}%", chance * 100.0)).size(12.5).color(DIM));
+                }
+            });
+        }
+    }
+
+    /// The choices that lead to a step.
+    fn ways(&mut self, ui: &mut Ui, q: &Quests, at: (usize, usize)) {
+        const FEW: usize = 4;
+        let all = q.paths.get(&at).map_or(&[][..], |v| v);
+        let mut said: Vec<&str> = vec![];
+        for (t, c, ok) in all {
+            let ch = &q.talks[*t].choices[*c];
+            if said.contains(&ch.say.as_str()) {
+                continue;
+            }
+            if said.len() == FEW {
+                ui.label(RichText::new("and other lines in the same conversations").size(12.5).color(DIM));
+                break;
+            }
+            said.push(&ch.say);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(RichText::new("Say").size(12.5).color(DIM));
+                ui.label(RichText::new(format!("\"{}\"", ch.say)).italics());
+                if let Some(r) = &ch.roll {
+                    ui.label(RichText::new(format!("{}{}", check(r), if *ok { "" } else { ", failed" })).size(12.5).color(GOLD));
+                }
+                if !ch.only.is_empty() {
+                    ui.label(RichText::new(ch.only.join(", ")).size(12.5).color(DIM));
+                }
+                approval(ui, if *ok { &ch.good } else { &ch.bad });
+                ui.label(RichText::new("to").size(12.5).color(DIM));
+                self.talk_link(ui, q, *t);
+            });
+        }
+        let s = &q.quests[at.0].steps[at.1];
+        if all.is_empty() && !s.causes.is_empty() {
+            ui.label(RichText::new(format!("Set off by: {}", s.causes.iter().take(3).cloned().collect::<Vec<_>>().join(", "))).size(12.5).color(DIM));
+        }
+    }
+
+    fn step(&mut self, ui: &mut Ui, db: &Db, q: &Quests, at: (usize, usize), best: bool) {
+        let s = &q.quests[at.0].steps[at.1];
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            if best {
+                ui.label(RichText::new("Best").strong().color(GOOD));
+            }
+            ui.label(RichText::new(if s.text.is_empty() { &s.note } else { &s.text }).color(if best { Color32::WHITE } else { Color32::from_gray(212) }));
+            if s.xp.is_some() {
+                ui.label(RichText::new(paid(s.xp)).size(12.5).color(GOLD));
+            }
+        })
+        .response
+        .on_hover_text(if s.note.is_empty() { &s.id } else { &s.note });
+        ui.indent(("step", at), |ui| {
+            self.rewards(ui, db, &s.rewards);
+            self.ways(ui, q, at);
+        });
+    }
+
+    fn quest_page(&mut self, ui: &mut Ui, db: &Db, q: &Quests) {
+        let Some(n) = self.open.quest.as_ref().and_then(|id| q.quest(id)) else {
+            Self::nothing(ui, "quest");
+            ui.label(RichText::new("Gold ones have a recommended ending. That's act 1 for now").color(DIM));
+            return;
+        };
+        let x = &q.quests[n];
+        let id = x.id.as_str();
+        let under = [if x.act.is_empty() { SEVERAL } else { x.act }, x.group.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+        self.title(ui, db, &x.title, "", Color32::WHITE, &under);
+        if let Some(p) = q.quest(&x.parent) {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Part of").color(DIM));
+                if ui.link(&q.quests[p].title).clicked() {
+                    self.visit(Tab::Quests, |o| o.quest = Some(q.quests[p].id.clone()));
+                }
+            });
+        }
+        let real = |s: &&quests::Step| !s.text.is_empty() || !s.note.is_empty();
+        let timers: Vec<&str> = advice::TIMERS.iter().filter(|t| t.1 == id).map(|t| t.2).collect();
+        if !timers.is_empty() || x.steps.iter().any(|s| s.missed && s.closes) {
+            heading(ui, "Don't miss it");
+            for t in &timers {
+                ui.label(RichText::new(format!("• {t}")).color(Color32::from_rgb(240, 190, 110)));
+            }
+            if timers.is_empty() {
+                ui.label("• Closes for good when you leave the act or the story moves on");
+            }
+        }
+
+        let tip = advice::advice(id);
+        if let Some(a) = tip {
+            self.secret(ui, "What to aim for", id, |ui| {
+                for b in a.best {
+                    if let Some(s) = x.steps.iter().find(|s| s.id == *b) {
+                        ui.label(RichText::new(&s.text).strong().color(GOOD));
+                    }
+                }
+                ui.label(a.why);
+                ui.add_space(4.0);
+                for h in a.how {
+                    ui.label(format!("• {h}"));
+                }
+                if !a.other.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(format!("The other way: {}", a.other)).color(DIM));
+                }
+            });
+        }
+
+        // links inside change the app, so these are worked out first
+        let best = |s: &quests::Step| tip.is_some_and(|a| a.best.contains(&s.id.as_str()));
+        let mut ends: Vec<usize> = (0..x.steps.len()).filter(|i| (x.steps[*i].closes || best(&x.steps[*i])) && !x.steps[*i].missed && real(&&x.steps[*i])).collect();
+        ends.sort_by_key(|i| (!best(&x.steps[*i]), std::cmp::Reverse(x.steps[*i].xp.map_or(0, |v| v.1)), x.steps[*i].rewards.is_empty()));
+        let part = |app: &mut App, ui: &mut Ui, title: String, v: &[usize]| {
+            if v.is_empty() {
+                return;
+            }
+            ui.add_space(8.0);
+            let open = app.spoilers;
+            egui::CollapsingHeader::new(RichText::new(title.as_str()).strong().size(15.0).color(GOLD)).id_salt((id, title.split(' ').next(), open)).default_open(open).show(ui, |ui| {
+                for i in v {
+                    app.step(ui, db, q, (n, *i), best(&x.steps[*i]));
+                }
+            });
+        };
+        part(self, ui, format!("Ways it can end ({})", ends.len()), &ends);
+        let lost: Vec<usize> = (0..x.steps.len()).filter(|i| x.steps[*i].closes && x.steps[*i].missed && real(&&x.steps[*i])).collect();
+        part(self, ui, format!("If you leave it ({})", lost.len()), &lost);
+        let along: Vec<usize> = (0..x.steps.len()).filter(|i| !x.steps[*i].closes && !ends.contains(i) && real(&&x.steps[*i])).collect();
+        part(self, ui, format!("Steps along the way ({})", along.len()), &along);
+
+        let subs: Vec<usize> = (0..q.quests.len()).filter(|i| q.quests[*i].parent == x.id && !q.quests[*i].title.is_empty()).collect();
+        if !subs.is_empty() {
+            heading(ui, "Parts of this quest");
+            for i in subs {
+                if ui.link(&q.quests[i].title).clicked() {
+                    self.visit(Tab::Quests, |o| o.quest = Some(q.quests[i].id.clone()));
+                }
+            }
+        }
+        let mut talks: Vec<usize> = (0..x.steps.len()).filter_map(|s| q.paths.get(&(n, s))).flatten().map(|p| p.0).collect();
+        talks.sort();
+        talks.dedup();
+        if !talks.is_empty() {
+            heading(ui, "Conversations that decide it");
+            for t in talks {
+                self.talk_link(ui, q, t);
+            }
+        }
+        Self::id_line(ui, id);
+    }
+
+    fn outcome(&mut self, ui: &mut Ui, q: &Quests, o: &Outcome) {
+        if !o.reply.is_empty() {
+            ui.label(RichText::new(&o.reply).color(DIM));
+        }
+        if !o.approval.is_empty() {
+            ui.horizontal_wrapped(|ui| approval(ui, o));
+        }
+        for (a, b) in &o.steps {
+            let x = &q.quests[*a];
+            let s = &x.steps[*b];
+            let text = if s.text.is_empty() { &s.note } else { &s.text };
+            if text.is_empty() {
+                continue;
+            }
+            ui.horizontal_wrapped(|ui| {
+                if x.title.is_empty() || x.id.starts_with("HIDDEN") {
+                    ui.label(RichText::new("Bonus XP").size(12.5).color(GOLD));
+                } else if ui.link(RichText::new(&x.title).size(12.5)).clicked() {
+                    self.visit(Tab::Quests, |o| (o.view, o.quest) = (View::Quests, Some(x.id.clone())));
+                }
+                ui.label(RichText::new(text).size(12.5));
+            });
+        }
+    }
+
+    fn talk_page(&mut self, ui: &mut Ui, q: &Quests) {
+        let Some(t) = q.talks.get(self.open.talk) else { return };
+        ui.add_space(8.0);
+        ui.label(RichText::new(&t.title).size(24.0).strong());
+        ui.label(RichText::new([t.about.as_str(), t.act].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")).color(DIM));
+        ui.label(RichText::new("Only the choices that change approval or a quest. A choice can have several replies depending on what you did before, so not everything listed under one always happens").size(12.5).color(DIM));
+        let mut i = 0;
+        while i < t.choices.len() {
+            // answers to the same line go together
+            let mut j = i + 1;
+            while j < t.choices.len() && t.choices[j].after == t.choices[i].after {
+                j += 1;
+            }
+            let group = &t.choices[i..j];
+            let top = group.iter().map(|c| c.good.liked()).max().unwrap_or(0);
+            ui.add_space(12.0);
+            if !group[0].after.is_empty() {
+                ui.label(RichText::new(&group[0].after).color(GOLD));
+            }
+            for (n, c) in group.iter().enumerate() {
+                ui.indent(("choice", i + n), |ui| {
+                    ui.add_space(3.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(&c.say).strong());
+                        if let Some(r) = &c.roll {
+                            ui.label(RichText::new(check(r)).size(12.5).color(GOLD));
+                        }
+                        if !c.only.is_empty() {
+                            ui.label(RichText::new(format!("only for {}", c.only.join(", "))).size(12.5).color(DIM));
+                        }
+                        if group.len() > 1 && top > 0 && c.good.liked() == top {
+                            ui.label(RichText::new("most approval").size(12.5).color(GOOD));
+                        }
+                    });
+                    self.outcome(ui, q, &c.good);
+                    if c.roll.is_some() && c.bad != c.good {
+                        ui.label(RichText::new("If the roll fails").size(12.5).color(BAD));
+                        self.outcome(ui, q, &c.bad);
+                    }
+                });
+            }
+            i = j;
+        }
+        Self::id_line(ui, &t.id);
+    }
+
+    fn missable_page(&mut self, ui: &mut Ui, db: &Db, q: &Quests) {
+        let areas = q.areas();
+        let Some((act, area)) = areas.get(self.open.area) else { return };
+        self.title(ui, db, if area.is_empty() { "Elsewhere" } else { area }, "", Color32::WHITE, if act.is_empty() { SEVERAL } else { act });
+        let timers: Vec<_> = advice::TIMERS.iter().filter(|t| region(t.0) == (area.as_str(), *act)).collect();
+        if !timers.is_empty() {
+            heading(ui, "On a timer");
+            for (_, quest, t) in timers {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("• {t}"));
+                    if let Some(x) = q.quest(quest).map(|i| &q.quests[i])
+                        && ui.link(RichText::new(&x.title).size(12.5)).clicked()
+                    {
+                        self.visit(Tab::Quests, |o| (o.view, o.quest) = (View::Quests, Some(x.id.clone())));
+                    }
+                });
+            }
+            ui.label(RichText::new("Timers are from bg3.wiki").size(12.5).color(DIM));
+        }
+        let extras: Vec<_> = q.extras.iter().filter(|e| e.act == *act && e.region == *area).collect();
+        if !extras.is_empty() {
+            heading(ui, "Never in your journal");
+            ui.label(RichText::new("The game pays for these without saying so. The wording is mostly the developers' own notes").size(12.5).color(DIM));
+            for e in extras {
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(&e.text).strong());
+                    ui.label(RichText::new(paid(e.xp)).size(12.5).color(GOLD));
+                });
+                let s = &q.quests[e.at.0].steps[e.at.1];
+                if e.rewards.is_empty() && s.causes.is_empty() && !q.paths.contains_key(&e.at) {
+                    continue;
+                }
+                ui.indent(("extra", e.at), |ui| {
+                    self.rewards(ui, db, &e.rewards);
+                    self.ways(ui, q, e.at);
+                });
+            }
         }
     }
 }
