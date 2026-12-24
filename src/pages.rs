@@ -6,9 +6,9 @@ use crate::builds::{BUILDS, Build};
 use crate::calc::{self, Edge};
 use crate::db::{Class, Creature, Db, Item, Level, Rarity, Rules, Spell};
 use crate::minmax::{self, Damage, Split, Style};
-use crate::places::{Find, How, Place, Places};
+use crate::places::{Seller, Find, How, Place, Places};
 use crate::quests::{self, ACTS, Outcome, Quests, region};
-use crate::{App, DIM, GOLD, GOOD, Kind, Sort, Tab, View, advice, search, text};
+use crate::{App, DIM, GOLD, GOOD, Kind, Sort, Tab, View, advice, essentials, search, text};
 
 /// The min-max tables of the open build. Kept, since they go through every weapon.
 pub struct Ranks {
@@ -137,6 +137,7 @@ impl App {
                     Tab::Quests => self.quest_tab(ui, db),
                     Tab::Maps => {}
                     Tab::Builds => self.build_page(ui, db, r),
+                    Tab::Essentials => self.essentials_page(ui, db),
                     Tab::Compare => self.compare_page(ui, db, r),
                 }
                 ui.add_space(24.0);
@@ -310,6 +311,7 @@ impl App {
                 .filter(|(_, c)| f.unnamed || !c.unnamed)
                 .filter_map(|(n, c)| Some((score(&c.name, &c.id, &String::new)?, n)))
                 .collect(),
+            Tab::Essentials => (0..essentials::pages()).filter_map(|n| Some((score(&essentials::page(n).0, "", &|| essentials::GROUPS.get(n).map_or(String::new(), |g| g.needs.iter().map(|x| x.item).collect::<Vec<_>>().join("\n")))?, n))).collect(),
             Tab::Builds => BUILDS.iter().enumerate().filter_map(|(n, b)| Some((score(b.who, "", &|| format!("{} {}", b.title, b.steps.iter().map(|s| s.0).collect::<Vec<_>>().join(" ")))?, n))).collect(),
             Tab::Maps => db.places.as_ref().map_or(vec![], |p| {
                 let mut v: Vec<(u32, usize)> = p
@@ -378,6 +380,7 @@ impl App {
         ui.label(RichText::new(format!("{} shown", self.rows.len())).color(DIM).small());
         ui.separator();
         let areas = if self.f.tab == Tab::Quests { db.quests.as_ref().map(|q| q.areas()).unwrap_or_default() } else { vec![] };
+        let chapters: Vec<(String, String)> = (0..essentials::pages()).map(essentials::page).collect();
         let mut pick = None;
         egui::ScrollArea::vertical().id_salt(("rows", self.f.tab as u8, self.f.view as u8)).auto_shrink(false).show_rows(ui, ICON + 6.0, self.rows.len(), |ui, range| {
             for n in &self.rows[range] {
@@ -421,6 +424,10 @@ impl App {
                             }
                             View::Missable => (if areas[n].1.is_empty() { "Elsewhere" } else { areas[n].1.as_str() }, "", act(areas[n].0), plain, self.open.area == n),
                         }
+                    }
+                    Tab::Essentials => {
+                        let (name, note) = &chapters[n];
+                        (name.as_str(), "", note.clone(), Color32::from_gray(225), self.open.essentials == n)
                     }
                     Tab::Builds => (BUILDS[n].who, "", minmax_name(&BUILDS[n]), Color32::from_gray(225), self.open.build == n),
                     _ => {
@@ -479,6 +486,7 @@ impl App {
                     View::Talks => self.open.talk = n,
                     View::Missable => self.open.area = n,
                 },
+                Tab::Essentials => self.open.essentials = n,
                 Tab::Builds => self.open.build = n,
                 Tab::Compare => {}
             }
@@ -1018,6 +1026,149 @@ impl App {
         if let Some((_, place)) = db.places.as_ref().and_then(|p| minmax::first(p, i)) {
             ui.label(RichText::new(format!("{} · {}", source(place).trim_start_matches("• "), spot(place))).small().color(DIM));
         }
+    }
+
+    /// A tick box, the item and how many to keep.
+    fn need(&mut self, ui: &mut Ui, db: &Db, n: &essentials::Need, i: &Item) {
+        let mut on = self.have.contains(n.item);
+        if ui.checkbox(&mut on, "").on_hover_text("Got it").changed() {
+            if on { self.have.insert(n.item.into()) } else { self.have.remove(n.item) };
+        }
+        self.icon(ui, db, &i.icon, 28.0);
+        if ui.link(RichText::new(&i.name).size(15.0).color(rarity_color(i.rarity))).clicked() {
+            self.f.kind = kind_of(i);
+            self.visit(Tab::Items, |o| o.item = Some(i.id.clone()));
+        }
+    }
+
+    fn seller(&mut self, ui: &mut Ui, s: &Seller, name: bool) {
+        if name && let Some((m, at)) = s.place.map.zip(s.place.at) {
+            if ui.link(RichText::new(s.who).size(12.5)).on_hover_text(format!("{}, show on the map", s.place.area)).clicked() {
+                self.visit(Tab::Maps, |o| (o.map, o.spot) = (m as usize, Some(at)));
+            }
+        } else if name {
+            ui.label(RichText::new(s.who).size(12.5));
+        }
+        let much = match s.chance {
+            None => "sometimes".to_string(),
+            Some(c) if c > 0.99 && s.amount >= 1.5 => format!("about {:.0}", s.amount),
+            Some(c) if c > 0.99 => "always".to_string(),
+            Some(c) => format!("{:.0}%", c * 100.0),
+        };
+        let level = if s.from_level > 1 { format!(", from level {}", s.from_level) } else { String::new() };
+        ui.label(RichText::new(format!("{much}{level}")).size(12.5).color(DIM));
+    }
+
+    fn essentials_page(&mut self, ui: &mut Ui, db: &Db) {
+        let n = self.open.essentials.min(essentials::pages() - 1);
+        let find = |name: &str| db.normal.items.iter().find(|i| i.name == name && !i.spare);
+        let Some(g) = essentials::GROUPS.get(n) else {
+            self.shop_page(ui, db, essentials::SHOPS[n - essentials::GROUPS.len()]);
+            return;
+        };
+        self.title(ui, db, g.name, "", Color32::WHITE, g.about);
+        if ui.button("Untick all").clicked() {
+            for x in g.needs {
+                self.have.remove(x.item);
+            }
+        }
+        for x in g.needs {
+            let Some(i) = find(x.item) else { continue };
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                self.need(ui, db, x, i);
+                if !x.keep.is_empty() {
+                    ui.label(RichText::new(format!("keep {}", x.keep)).strong().color(GOLD));
+                }
+            });
+            ui.indent(("need", x.item), |ui| {
+                ui.label(x.why);
+                let Some(p) = &db.places else { return };
+                if let Some(r) = p.recipe(&i.id) {
+                    ui.label(RichText::new(format!("Brew it: {r}")).size(12.5).color(Color32::from_rgb(150, 200, 170)));
+                }
+                if !x.buy {
+                    return;
+                }
+                let stock = p.stock(i);
+                for act in essentials::SHOPS {
+                    let here: Vec<&Seller> = stock.iter().filter(|s| s.act == act).take(3).collect();
+                    if here.is_empty() {
+                        continue;
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.label(RichText::new(act).size(12.5).color(GOLD));
+                        for s in here {
+                            self.seller(ui, s, true);
+                            ui.add_space(8.0);
+                        }
+                    });
+                }
+            });
+        }
+        if db.places.is_none() && self.finding.is_some() {
+            ui.label(RichText::new("Finding who sells what...").color(DIM));
+        }
+    }
+
+    /// Every trader of an act, with the essentials they have.
+    fn shop_page(&mut self, ui: &mut Ui, db: &Db, act: &'static str) {
+        self.title(ui, db, &format!("Restock in {}", act.to_lowercase()), "", Color32::WHITE, "Traders get new potions, scrolls and supplies after every long rest and every level-up");
+        let Some(p) = &db.places else {
+            ui.label(RichText::new("Finding who sells what...").color(DIM));
+            return;
+        };
+        ui.checkbox(&mut self.only_missing, "Only what isn't ticked yet");
+        let mut by: Vec<(&str, Vec<(&essentials::Need, &Item, Seller)>)> = vec![];
+        for x in essentials::shopping().filter(|x| !self.only_missing || !self.have.contains(x.item)) {
+            let Some(i) = db.normal.items.iter().find(|i| i.name == x.item && !i.spare) else { continue };
+            for s in p.stock(i).into_iter().filter(|s| s.act == act && s.chance.is_none_or(|c| c >= 0.3)) {
+                match by.iter_mut().find(|b| b.0 == s.who) {
+                    Some(b) => b.1.push((x, i, s)),
+                    None => by.push((s.who, vec![(x, i, s)])),
+                }
+            }
+        }
+        by.retain(|b| b.1.len() > 1);
+        // things they're sure to have count most
+        let worth = |b: &(&str, Vec<(&essentials::Need, &Item, Seller)>)| b.1.iter().map(|x| x.2.chance.unwrap_or(0.2)).sum::<f64>();
+        by.sort_by(|a, b| worth(b).total_cmp(&worth(a)));
+        if by.is_empty() {
+            ui.label(RichText::new("Everything is ticked off").color(DIM));
+        }
+        for (who, mut list) in by {
+            list.sort_by(|a, b| b.2.chance.unwrap_or(0.0).total_cmp(&a.2.chance.unwrap_or(0.0)));
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                let place = list.iter().map(|x| x.2.place).find(|p| p.at.is_some()).unwrap_or(list[0].2.place);
+                ui.label(RichText::new(who).strong().size(16.0).color(GOLD));
+                match place.map.zip(place.at) {
+                    Some((m, at)) => {
+                        let area = if place.area.is_empty() { "on the map" } else { &place.area };
+                        if ui.link(RichText::new(area).size(12.5)).on_hover_text("Show on the map").clicked() {
+                            self.visit(Tab::Maps, |o| (o.map, o.spot) = (m as usize, Some(at)));
+                        }
+                    }
+                    None => {
+                        ui.label(RichText::new(&place.area).size(12.5).color(DIM));
+                    }
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                for (x, i, s) in &list {
+                    ui.allocate_ui(egui::vec2(390.0, 32.0), |ui| {
+                        ui.horizontal(|ui| {
+                            ui.set_width(390.0);
+                            self.need(ui, db, x, i);
+                            self.seller(ui, s, false);
+                        });
+                    });
+                }
+            });
+        }
+        ui.add_space(12.0);
+        ui.label(RichText::new("Amounts are averages for a trader who's just restocked. \"Sometimes\" means it's drawn from a big mixed list").size(12.5).color(DIM));
     }
 
     fn build_page(&mut self, ui: &mut Ui, db: &Db, r: &Rules) {

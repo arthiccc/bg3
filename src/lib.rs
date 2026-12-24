@@ -5,6 +5,7 @@ mod advice;
 mod builds;
 mod calc;
 mod db;
+mod essentials;
 mod mapview;
 mod minmax;
 mod pages;
@@ -55,6 +56,7 @@ enum Tab {
     Quests,
     Maps,
     Builds,
+    Essentials,
     Compare,
 }
 
@@ -68,8 +70,8 @@ enum View {
 }
 
 impl Tab {
-    const ALL: [(Tab, &'static str); 9] =
-        [(Tab::Items, "Items"), (Tab::Spells, "Spells"), (Tab::Classes, "Classes"), (Tab::Feats, "Feats"), (Tab::Creatures, "Creatures"), (Tab::Quests, "Quests"), (Tab::Maps, "Maps"), (Tab::Builds, "Builds"), (Tab::Compare, "Compare")];
+    const ALL: [(Tab, &'static str); 10] =
+        [(Tab::Items, "Items"), (Tab::Spells, "Spells"), (Tab::Classes, "Classes"), (Tab::Feats, "Feats"), (Tab::Creatures, "Creatures"), (Tab::Quests, "Quests"), (Tab::Maps, "Maps"), (Tab::Builds, "Builds"), (Tab::Essentials, "Essentials"), (Tab::Compare, "Compare")];
 }
 
 #[derive(PartialEq, Clone, Copy, Debug)]
@@ -138,6 +140,7 @@ struct Open {
     subclass: Option<usize>,
     feat: usize,
     build: usize,
+    essentials: usize,
     view: View,
     quest: Option<String>,
     talk: usize,
@@ -180,6 +183,9 @@ struct App {
     volume: f32,
     /// quest endings open by themselves
     spoilers: bool,
+    /// essentials that are ticked off
+    have: std::collections::BTreeSet<String>,
+    only_missing: bool,
     /// conversations also show answers that change nothing
     every_answer: bool,
 }
@@ -239,6 +245,8 @@ impl App {
             no_voice: None,
             volume: cc.storage.and_then(|s| s.get_string("volume")).and_then(|v| v.parse().ok()).unwrap_or(0.8_f32).clamp(0.0, 1.0),
             every_answer: false,
+            have: cc.storage.and_then(|s| s.get_string("have")).map(|s| s.lines().map(String::from).collect()).unwrap_or_default(),
+            only_missing: true,
             spoilers: cc.storage.and_then(|s| s.get_string("spoilers")).is_some_and(|s| s == "1"),
         };
         if !app.path.is_empty() {
@@ -387,6 +395,7 @@ impl App {
                 self.open.spot = v.get(1).copied().zip(v.get(2).copied());
             }
             Tab::Builds => self.open.build = id.parse().unwrap_or(0),
+            Tab::Essentials => self.open.essentials = id.parse().unwrap_or(0),
             Tab::Compare => self.compare = id.split(',').map(String::from).collect(),
         }
     }
@@ -448,6 +457,7 @@ impl App {
 impl eframe::App for App {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         storage.set_string("path", self.path.clone());
+        storage.set_string("have", self.have.iter().cloned().collect::<Vec<_>>().join("\n"));
         storage.set_string("volume", self.volume.to_string());
         storage.set_string("spoilers", if self.spoilers { "1" } else { "0" }.into());
     }

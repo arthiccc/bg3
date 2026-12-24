@@ -12,6 +12,10 @@ use crate::text;
 use crate::tree::{self, Node};
 
 /// Levels the player is in, with their act. Everything else is a piece placed inside one of these.
+/// Recipes take any extract of a kind.
+const AFFINITIES: [(&str, &str); 6] =
+    [("ALCH_Affinity_Fire", "Ashes"), ("ALCH_Affinity_Fey", "Essence"), ("ALCH_Affinity_Earth", "Salts"), ("ALCH_Affinity_Air", "Sublimate"), ("ALCH_Affinity_Water", "Suspension"), ("ALCH_Affinity_Shadow", "Vitriol")];
+
 /// Maps whose biggest named area isn't what they're about.
 const MAP_NAMES: [(&str, &str); 11] = [
     ("WLD_Main_001", "The Wilderness"),
@@ -109,6 +113,8 @@ pub struct Find {
     /// None when it's drawn from a whole category of items
     pub chance: Option<f64>,
     pub from_level: u32,
+    /// how many on average
+    pub amount: f64,
 }
 
 #[derive(Default)]
@@ -126,7 +132,58 @@ pub struct Places {
     by_table: HashMap<String, u32>,
 }
 
+/// A trader who can have an item.
+pub struct Seller<'a> {
+    pub who: &'a str,
+    pub act: &'static str,
+    pub place: &'a Place,
+    /// None when it's drawn from a whole category
+    pub chance: Option<f64>,
+    pub amount: f64,
+    pub from_level: u32,
+}
+
 impl Places {
+    /// Real traders who can have it, the surest first. One entry per trader and act.
+    pub fn stock(&self, i: &crate::db::Item) -> Vec<Seller<'_>> {
+        let mut out: Vec<Seller> = vec![];
+        let mut add = |f: &Find| {
+            let place = &self.places[f.place as usize];
+            if place.how != How::Sold || !self.traders.iter().any(|t| self.places[*t as usize].who == place.who) {
+                return;
+            }
+            match out.iter_mut().find(|s| s.who == place.who && s.act == place.act) {
+                Some(s) => {
+                    // draws from a whole category are mostly other things
+                    s.amount = match (s.chance.is_some(), f.chance.is_some()) {
+                        (true, false) => s.amount,
+                        _ => s.amount + f.amount,
+                    };
+                    s.chance = match (s.chance, f.chance) {
+                        (Some(a), Some(b)) => Some(1.0 - (1.0 - a) * (1.0 - b)),
+                        (a, b) => a.or(b),
+                    };
+                    s.from_level = s.from_level.min(f.from_level);
+                    if s.place.at.is_none() {
+                        s.place = place;
+                    }
+                }
+                None => out.push(Seller { who: &place.who, act: place.act, place, chance: f.chance, amount: f.amount, from_level: f.from_level }),
+            }
+        };
+        self.items.get(&i.id).into_iter().flatten().for_each(&mut add);
+        for c in i.category.split(';').map(str::trim).filter(|c| !c.is_empty()) {
+            self.categories.get(c).into_iter().flatten().for_each(&mut add);
+        }
+        out.sort_by(|a, b| b.chance.unwrap_or(0.0).total_cmp(&a.chance.unwrap_or(0.0)).then(b.amount.total_cmp(&a.amount)).then(a.who.cmp(b.who)));
+        out
+    }
+
+    /// What it's made from.
+    pub fn recipe(&self, id: &str) -> Option<&str> {
+        self.items.get(id)?.iter().map(|f| &self.places[f.place as usize]).find(|p| p.how == How::Crafted).map(|p| p.who.as_str())
+    }
+
     /// Sure sources, unsorted. For filtering the whole list quickly.
     pub fn sure(&self, id: &str) -> impl Iterator<Item = &Place> {
         self.items.get(id).into_iter().flatten().filter(|f| f.chance.is_some_and(|c| c > 0.999)).map(|f| &self.places[f.place as usize])
@@ -170,6 +227,8 @@ struct Subtable {
     /// (how many, weight). None: every entry drops.
     counts: Option<Vec<(u32, f64)>>,
     from_level: u32,
+    /// 0 for no end
+    to_level: u32,
     entries: Vec<(String, f64)>,
 }
 
@@ -184,12 +243,12 @@ pub enum Drop {
 }
 
 #[derive(Default)]
-pub struct Drops(HashMap<Drop, (f64, u32)>);
+pub struct Drops(HashMap<Drop, (f64, u32, f64)>);
 
 impl Drops {
     /// Named items and their chance.
     pub fn items(&self) -> impl Iterator<Item = (&str, f64)> {
-        self.0.iter().filter_map(|(d, (p, _))| if let Drop::Item(id) = d { Some((id.as_str(), *p)) } else { None })
+        self.0.iter().filter_map(|(d, (p, ..))| if let Drop::Item(id) = d { Some((id.as_str(), *p)) } else { None })
     }
 }
 
@@ -246,6 +305,10 @@ impl Tables {
                 if let Some(s) = open.last_mut() {
                     s.from_level = q.trim().parse().unwrap_or(0);
                 }
+            } else if line.starts_with("EndLevel") {
+                if let Some(s) = open.last_mut() {
+                    s.to_level = q.trim().parse().unwrap_or(0);
+                }
             } else if line.starts_with("object category")
                 && let Some(s) = open.last_mut()
             {
@@ -260,13 +323,15 @@ impl Tables {
         if let Some(d) = memo.get(table) {
             return d.clone();
         }
-        let mut out: HashMap<Drop, (f64, u32)> = HashMap::new();
+        // stock that changes with level comes in brackets, and only one of them counts at a time
+        let mut brackets: HashMap<(u32, u32), HashMap<Drop, (f64, u32, f64)>> = HashMap::new();
         // two chances at the same thing add up as "at least one"
-        let mut put = |d: Drop, p: f64, from: u32| {
-            let e = out.entry(d).or_insert((0.0, from));
-            *e = (1.0 - (1.0 - e.0) * (1.0 - p), e.1.min(from));
+        let put = |out: &mut HashMap<Drop, (f64, u32, f64)>, d: Drop, p: f64, from: u32, n: f64| {
+            let e = out.entry(d).or_insert((0.0, from, 0.0));
+            *e = (1.0 - (1.0 - e.0) * (1.0 - p), e.1.min(from), e.2 + n);
         };
         for s in self.0.get(table).into_iter().flatten().filter(|_| depth < 12) {
+            let out = brackets.entry(if s.to_level > 0 { (s.from_level, s.to_level) } else { (0, 0) }).or_default();
             let total: f64 = s.entries.iter().map(|e| e.1).sum();
             for (name, weight) in s.entries.iter().filter(|e| e.1 > 0.0) {
                 let p = match &s.counts {
@@ -279,16 +344,34 @@ impl Tables {
                 if p <= 0.0 {
                     continue;
                 }
+                let n = match &s.counts {
+                    None => 1.0,
+                    Some(c) => c.iter().map(|(n, w)| *n as f64 * w).sum::<f64>() / c.iter().map(|x| x.1).sum::<f64>() * weight / total,
+                };
                 if let Some(id) = name.strip_prefix("I_") {
-                    put(Drop::Item(id.to_string()), p, s.from_level);
+                    put(out, Drop::Item(id.to_string()), p, s.from_level, n);
                 } else if let Some(t) = name.strip_prefix("T_") {
-                    for (d, (q, from)) in self.drops(t, memo, depth + 1).0.iter() {
-                        put(d.clone(), p * q, (*from).max(s.from_level));
+                    for (d, (q, from, m)) in self.drops(t, memo, depth + 1).0.iter() {
+                        // every draw of the inner table is a new chance
+                        let p = match &s.counts {
+                            None => *q,
+                            Some(c) => c.iter().map(|(n, w)| w * (1.0 - (1.0 - weight / total * q).powi(*n as i32))).sum::<f64>() / c.iter().map(|x| x.1).sum::<f64>(),
+                        };
+                        put(out, d.clone(), p, (*from).max(s.from_level), n * m);
                     }
                 } else {
-                    put(Drop::Category(name.clone()), p, s.from_level);
+                    put(out, Drop::Category(name.clone()), p, s.from_level, n);
                 }
             }
+        }
+        let mut out = brackets.remove(&(0, 0)).unwrap_or_default();
+        let mut best: HashMap<Drop, (f64, u32, f64)> = HashMap::new();
+        for (d, x) in brackets.into_values().flatten() {
+            let e = best.entry(d).or_insert(x);
+            *e = (e.0.max(x.0), e.1.min(x.1), e.2.max(x.2));
+        }
+        for (d, x) in best {
+            put(&mut out, d, x.0, x.1, x.2);
         }
         let out = Arc::new(Drops(out));
         if depth < 12 {
@@ -857,7 +940,7 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
                             }
                             None => add(&mut out, How::World, ""),
                         };
-                        out.items.entry(id).or_default().push(Find { place, chance: Some(1.0), from_level: 0 });
+                        out.items.entry(id).or_default().push(Find { place, chance: Some(1.0), from_level: 0, amount: 1.0 });
                     }
 
                     let who = if who.is_empty() { text::words(&o.name) } else { who };
@@ -866,7 +949,7 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
                     if !loot.contents.is_empty() {
                         let place = add(&mut out, holds, &who);
                         for id in loot.contents.iter().filter_map(|t| stats_of(t)) {
-                            out.items.entry(id).or_default().push(Find { place, chance: Some(1.0), from_level: 0 });
+                            out.items.entry(id).or_default().push(Find { place, chance: Some(1.0), from_level: 0, amount: 1.0 });
                         }
                     }
                     for (how, names) in [(holds, &loot.tables), (How::Sold, &loot.trade)] {
@@ -882,7 +965,7 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
                     if person && let Some(set) = sets.get(&loot.equipment).filter(|s| !s.is_empty()) {
                         let place = add(&mut out, How::Worn, &who);
                         for id in set {
-                            out.items.entry(id.clone()).or_default().push(Find { place, chance: Some(1.0), from_level: 0 });
+                            out.items.entry(id.clone()).or_default().push(Find { place, chance: Some(1.0), from_level: 0, amount: 1.0 });
                         }
                     }
                 }
@@ -921,7 +1004,7 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
         }
         let (act, name) = goal(&file);
         out.places.push(Place { how: How::Script, who: name, act, area: String::new(), at: None, event: true, roams: false, script: stem(&file).to_string(), quest: String::new(), map: None });
-        out.items.entry(id).or_default().push(Find { place: out.places.len() as u32 - 1, chance: Some(1.0), from_level: 0 });
+        out.items.entry(id).or_default().push(Find { place: out.places.len() as u32 - 1, chance: Some(1.0), from_level: 0, amount: 1.0 });
     }
     // tables no one placed holds: quest rewards say so in their name
     let inner: HashSet<&str> = tables.0.values().flatten().flat_map(|s| &s.entries).filter_map(|e| e.0.strip_prefix("T_")).collect();
@@ -942,11 +1025,12 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
         for (parts, result) in combos(&src) {
             let mut who: Vec<String> = vec![];
             for p in &parts {
-                let n = names.get(p.as_str()).map_or_else(|| text::words(p), |n| n.to_string());
+                let any = AFFINITIES.iter().find(|a| p.as_str() == a.0).map(|a| format!("any {}", a.1));
+                let n = any.unwrap_or_else(|| names.get(p.as_str()).map_or_else(|| text::words(p), |n| n.to_string()));
                 who.push(n);
             }
             out.places.push(Place { how: How::Crafted, who: who.join(" + "), act: "", area: String::new(), at: None, event: false, roams: false, script: String::new(), quest: String::new(), map: None });
-            out.items.entry(result).or_default().push(Find { place: out.places.len() as u32 - 1, chance: Some(1.0), from_level: 0 });
+            out.items.entry(result).or_default().push(Find { place: out.places.len() as u32 - 1, chance: Some(1.0), from_level: 0, amount: 1.0 });
         }
     }
     // how many things each seller has on average, over all their stock
@@ -987,11 +1071,11 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
 }
 
 fn put(out: &mut Places, drops: &Drops, place: u32) {
-    for (d, (chance, from_level)) in &drops.0 {
-        let from_level = *from_level;
+    for (d, (chance, from_level, amount)) in &drops.0 {
+        let (from_level, amount) = (*from_level, *amount);
         match d {
-            Drop::Item(id) => out.items.entry(id.clone()).or_default().push(Find { place, chance: Some(*chance), from_level }),
-            Drop::Category(k) => out.categories.entry(k.clone()).or_default().push(Find { place, chance: None, from_level }),
+            Drop::Item(id) => out.items.entry(id.clone()).or_default().push(Find { place, chance: Some(*chance), from_level, amount }),
+            Drop::Category(k) => out.categories.entry(k.clone()).or_default().push(Find { place, chance: None, from_level, amount }),
         }
     }
 }
@@ -1020,10 +1104,16 @@ mod tests {
         t.add("new treasuretable \"Sub\"\nnew subtable \"1,1\"\nobject category \"I_A\",1,0,0,0\nobject category \"I_B\",3,0,0,0\nnew treasuretable \"Main\"\nnew subtable \"-1\"\nobject category \"I_Sure\",1,0\nobject category \"T_Sub\",1,0\nnew subtable \"0,1;2,1\"\nStartLevel \"5\"\nobject category \"I_C\",1,0\nobject category \"Scrolls\",1,0");
         let d = t.drops("Main", &mut HashMap::new(), 0);
         let get = |id: &str| d.0[&Drop::Item(id.into())];
-        assert_eq!(get("Sure"), (1.0, 0));
+        assert_eq!(get("Sure"), (1.0, 0, 1.0));
         assert!((get("A").0 - 0.25).abs() < 1e-9 && (get("B").0 - 0.75).abs() < 1e-9);
         // half the time two draws from two things
         assert!((get("C").0 - 0.375).abs() < 1e-9 && get("C").1 == 5);
+        t.add("new treasuretable \"Often\"\nnew subtable \"10,1\"\nobject category \"T_Sub\",1,0");
+        let often = t.drops("Often", &mut HashMap::new(), 0);
+        let a = often.0[&Drop::Item("A".into())];
+        assert!((a.0 - (1.0 - 0.75f64.powi(10))).abs() < 1e-9 && (a.2 - 2.5).abs() < 1e-9);
+        t.add("new treasuretable \"Grows\"\nnew subtable \"2,1\"\nStartLevel \"1\"\nEndLevel \"4\"\nobject category \"I_A\",1,0\nnew subtable \"5,1\"\nStartLevel \"5\"\nEndLevel \"12\"\nobject category \"I_A\",1,0");
+        assert_eq!(t.drops("Grows", &mut HashMap::new(), 0).0[&Drop::Item("A".into())], (1.0, 1, 5.0));
         assert!(d.0.contains_key(&Drop::Category("Scrolls".into())));
     }
 
