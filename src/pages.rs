@@ -106,6 +106,24 @@ pub fn modifier(score: i32) -> i32 {
     (score - 10).div_euclid(2)
 }
 
+/// Play or stop, drawn here since fonts differ in which symbols they have.
+fn sound_button(ui: &mut Ui, playing: bool, text: &str) -> egui::Response {
+    let text = ui.painter().layout_no_wrap(text.into(), egui::FontId::proportional(13.0), Color32::from_gray(225));
+    let wide = if text.size().x > 0.0 { 26.0 + text.size().x + 9.0 } else { 26.0 };
+    let (rect, hit) = ui.allocate_exact_size(vec2(wide, 20.0), egui::Sense::click());
+    let edge = if playing || hit.hovered() { GOLD } else { Color32::from_rgb(120, 92, 48) };
+    let p = ui.painter();
+    p.rect(rect, 10.0, if hit.hovered() { Color32::from_rgb(70, 52, 30) } else { Color32::from_rgb(44, 36, 28) }, egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+    let c = rect.left_center() + vec2(13.0, 0.0);
+    if playing {
+        p.rect_filled(egui::Rect::from_center_size(c, vec2(8.0, 8.0)), 1.0, GOLD);
+    } else {
+        p.add(egui::Shape::convex_polygon(vec![c + vec2(-3.0, -5.0), c + vec2(5.0, 0.0), c + vec2(-3.0, 5.0)], GOLD, egui::Stroke::NONE));
+    }
+    p.galley(egui::pos2(rect.left() + 24.0, rect.center().y - text.size().y / 2.0), text, Color32::WHITE);
+    hit.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 impl App {
     pub fn icon(&self, ui: &mut Ui, db: &Db, key: &str, size: f32) {
         match db.icons.get(key).and_then(|i| Some((self.sheets.get(i.sheet)?, i.uv))) {
@@ -166,7 +184,7 @@ impl App {
     pub fn pin_button(&mut self, ui: &mut Ui, db: &Db) {
         let Some(key) = self.here(db).filter(|k| home::describe(db, db.rules(self.f.honour), k).is_some()) else { return };
         let on = self.pins.contains(&key);
-        let b = egui::Button::selectable(on, if on { "★ Pinned" } else { "☆ Pin" });
+        let b = egui::Button::selectable(on, if on { "Pinned" } else { "Pin" });
         if ui.add(b).on_hover_text(if on { "Take it off the start page" } else { "Keep it on the start page" }).clicked() {
             if on {
                 self.pins.retain(|p| *p != key);
@@ -1711,8 +1729,7 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             if let Some(v) = self.voice.as_ref().filter(|v| v.has.contains(&s.line.0)) {
-                let icon = RichText::new(if playing { "■" } else { "⏵" }).size(11.0).color(GOLD);
-                if ui.add(egui::Button::new(icon).small()).on_hover_text(if playing { "Stop" } else { "Play this line" }).clicked() {
+                if sound_button(ui, playing, "").on_hover_text(if playing { "Stop" } else { "Play this line" }).clicked() {
                     if playing { v.stop() } else { v.play(vec![s.line.clone()]) }
                 }
             }
@@ -1949,7 +1966,7 @@ impl App {
                 ui.label(RichText::new(format!("Part {}", number(*p).unwrap_or(0))).strong().size(15.0).color(GOLD));
                 let lines: Vec<_> = part.scene.iter().map(|s| s.line.clone()).collect();
                 if let Some(v) = self.voice.as_ref().filter(|v| lines.iter().filter(|l| v.has.contains(&l.0)).count() > 1)
-                    && ui.small_button("⏵ Play all").clicked()
+                    && sound_button(ui, false, "Play all").clicked()
                 {
                     v.play(lines);
                 }
