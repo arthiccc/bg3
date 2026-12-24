@@ -2,10 +2,54 @@
 
 use eframe::egui::{self, Color32, RichText, Ui, vec2};
 
+use crate::builds::{BUILDS, Build};
 use crate::calc::{self, Edge};
 use crate::db::{Class, Creature, Db, Item, Level, Rarity, Rules, Spell};
+use crate::minmax::{self, Damage, Split, Style};
 use crate::places::{Find, How, Place, Places};
 use crate::{App, DIM, GOLD, GOOD, Kind, Sort, Tab, search, text};
+
+/// The min-max tables of the open build. Kept, since they go through every weapon.
+pub struct Ranks {
+    build: usize,
+    ac: i32,
+    /// per act: (item id, damage at level 12)
+    weapons: Vec<Vec<(String, Damage)>>,
+    /// (level, weapon, damage) along the way
+    levels: Vec<(u32, String, Damage)>,
+    splits: Vec<(Split, Damage)>,
+    /// the plan's own place among the splits
+    place: usize,
+    spells: Vec<(String, u32, f64)>,
+}
+
+fn rank(db: &Db, p: Option<&Places>, n: usize, ac: i32) -> Ranks {
+    let b = &BUILDS[n];
+    let end = b.split(12);
+    let mut out = Ranks { build: n, ac, weapons: vec![], levels: vec![], splits: vec![], place: 0, spells: vec![] };
+    let Some(style) = b.style else {
+        let (class, sub, _) = b.steps[0];
+        out.spells = minmax::spells(db, class, sub, 6).into_iter().take(10).map(|(s, slot, d)| (s.id.clone(), slot, d)).collect();
+        return out;
+    };
+    let mut best = None;
+    for (act, level) in [(1, 5), (2, 8), (3, 12)] {
+        let mut item = None;
+        if let Some(p) = p.filter(|_| style != Style::Blast) {
+            let all = minmax::weapons(db, p, &end, style, b.score(), ac, act);
+            item = all.first().map(|x| x.0);
+            out.weapons.push(all.into_iter().take(6).map(|(i, d)| (i.id.clone(), d)).collect());
+        }
+        if let Some(d) = minmax::damage(&b.split(level), style, item, b.score(), ac) {
+            out.levels.push((level, item.map(|i| i.id.clone()).unwrap_or_default(), d));
+        }
+        best = item;
+    }
+    let all = minmax::splits(b.against, b.keep, style, best, b.score(), ac);
+    out.place = all.iter().position(|x| x.0 == end).unwrap_or(0);
+    out.splits = all.into_iter().enumerate().filter(|(i, x)| *i < 5 || x.0 == end).map(|x| x.1).collect();
+    out
+}
 
 const ICON: f32 = 28.0;
 const ABILITIES: [&str; 6] = ["STR", "DEX", "CON", "INT", "WIS", "CHA"];
@@ -84,6 +128,7 @@ impl App {
                     Tab::Classes => self.class_page(ui, db, r),
                     Tab::Feats => self.feat_page(ui, db, r),
                     Tab::Creatures => self.creature_page(ui, db, r),
+                    Tab::Builds => self.build_page(ui, db, r),
                     Tab::Compare => self.compare_page(ui, db, r),
                 }
                 ui.add_space(24.0);
@@ -227,6 +272,7 @@ impl App {
                 .filter(|(_, c)| f.unnamed || !c.unnamed)
                 .filter_map(|(n, c)| Some((score(&c.name, &c.id, &String::new)?, n)))
                 .collect(),
+            Tab::Builds => BUILDS.iter().enumerate().filter_map(|(n, b)| Some((score(b.who, "", &|| format!("{} {}", b.title, b.steps.iter().map(|s| s.0).collect::<Vec<_>>().join(" ")))?, n))).collect(),
             Tab::Compare => vec![],
         };
         if f.tab == Tab::Items {
@@ -269,6 +315,7 @@ impl App {
                     }
                     Tab::Classes => (db.classes[n].name.as_str(), "", format!("{} subclasses", db.classes[n].subclasses.len()), Color32::from_gray(225), self.open.class == n),
                     Tab::Feats => (db.feats[n].name.as_str(), "", String::new(), Color32::from_gray(225), self.open.feat == n),
+                    Tab::Builds => (BUILDS[n].who, "", minmax_name(&BUILDS[n]), Color32::from_gray(225), self.open.build == n),
                     _ => {
                         let c = &r.creatures[n];
                         let on = self.open.creature.as_ref().is_some_and(|o| o.0 == c.id && o.1 == c.name);
@@ -311,6 +358,7 @@ impl App {
                 Tab::Classes => (self.open.class, self.open.subclass) = (n, None),
                 Tab::Feats => self.open.feat = n,
                 Tab::Creatures => self.open.creature = Some((r.creatures[n].id.clone(), r.creatures[n].name.clone())),
+                Tab::Builds => self.open.build = n,
                 Tab::Compare => {}
             }
         }
@@ -796,6 +844,191 @@ impl App {
         Self::id_line(ui, &c.id);
     }
 
+    fn item_link(&mut self, ui: &mut Ui, db: &Db, i: &Item) {
+        self.icon(ui, db, &i.icon, 24.0);
+        let facts = i.passives.iter().filter_map(|p| db.passive(&db.normal, p)).map(|p| format!("{}: {}", p.name, p.text)).chain(i.boosts.iter().cloned()).collect::<Vec<_>>().join("\n");
+        if ui.link(RichText::new(&i.name).color(rarity_color(i.rarity))).on_hover_text(if facts.is_empty() { i.name.clone() } else { facts }).clicked() {
+            self.f.kind = kind_of(i);
+            self.visit(Tab::Items, |o| o.item = Some(i.id.clone()));
+        }
+        if let Some((_, place)) = db.places.as_ref().and_then(|p| minmax::first(p, i)) {
+            ui.label(RichText::new(format!("{} · {}", source(place).trim_start_matches("• "), spot(place))).small().color(DIM));
+        }
+    }
+
+    fn build_page(&mut self, ui: &mut Ui, db: &Db, r: &Rules) {
+        let n = self.open.build.min(BUILDS.len() - 1);
+        let b = &BUILDS[n];
+        self.title(ui, db, b.who, "", Color32::WHITE, &format!("{} · {}", b.title, minmax_name(b)));
+        ui.label(b.pitch);
+        ui.add_space(8.0);
+        egui::Grid::new("scores").num_columns(6).spacing([22.0, 2.0]).show(ui, |ui| {
+            for a in ABILITIES {
+                ui.label(RichText::new(a).color(DIM));
+            }
+            ui.end_row();
+            for a in b.scores {
+                ui.label(a.to_string());
+            }
+            ui.end_row();
+        });
+        ui.label(RichText::new("At level 1. Ask Withers at your camp to respec companions into this").small().color(DIM));
+
+        heading(ui, "Level by level");
+        egui::Grid::new("levels").num_columns(3).striped(true).spacing([18.0, 6.0]).show(ui, |ui| {
+            for level in 1..=12 {
+                let Some((class, sub, at)) = b.step(level) else { continue };
+                ui.label(RichText::new(level.to_string()).strong().color(GOLD));
+                let c = db.classes.iter().find(|c| c.name == class);
+                let s = c.and_then(|c| c.subclasses.iter().find(|s| s.name == sub));
+                let opens = c.is_some_and(|c| c.levels.iter().any(|l| l.level == at && l.subclass));
+                ui.vertical(|ui| {
+                    ui.set_width(190.0);
+                    ui.label(format!("{class} {at}"));
+                    if opens && !sub.is_empty() {
+                        ui.label(RichText::new(sub).small().color(GOLD));
+                    }
+                });
+                ui.vertical(|ui| {
+                    ui.set_width(560.0);
+                    if let Some((_, feat, how)) = b.feats.iter().find(|f| f.0 == level) {
+                        let text = db.feats.iter().find(|f| f.name == *feat).map_or("", |f| f.text.as_str());
+                        ui.label(RichText::new(format!("Feat: {feat}")).strong().color(GOOD)).on_hover_text(text);
+                        ui.label(RichText::new(*how).small().color(DIM));
+                    }
+                    if let Some((_, take)) = b.picks.iter().find(|p| p.0 == level) {
+                        ui.label(RichText::new(format!("Take {}", take.join(", "))).color(GOOD));
+                    }
+                    // what the game gives by itself at this step
+                    let mut gets: Vec<String> = vec![];
+                    for l in [c, s].into_iter().flatten().flat_map(|c| c.levels.iter().filter(|l| l.level == at)) {
+                        let spells = l.picks.iter().filter(|p| p.0 == "Learns").flat_map(|p| &p.1);
+                        gets.extend(l.passives.iter().filter_map(|p| db.passive(r, p)).map(|p| p.name));
+                        gets.extend(spells.filter_map(|id| r.spell_at.get(id)).map(|i| r.spells[*i].name.clone()));
+                    }
+                    gets.dedup();
+                    if !gets.is_empty() {
+                        ui.label(gets.join(", "));
+                    }
+                });
+                ui.end_row();
+            }
+        });
+
+        if self.ranks.as_ref().is_none_or(|k| k.build != n || k.ac != self.attack.ac) {
+            self.ranks = Some(rank(db, db.places.as_ref(), n, self.attack.ac));
+        }
+        // taken out while links below change the app
+        let Some(k) = self.ranks.take() else { return };
+        self.rank_tables(ui, db, b, &k);
+        self.ranks = Some(k);
+
+        heading(ui, "Gear to get");
+        for (act, names) in b.gear {
+            ui.label(RichText::new(format!("Act {act}")).strong());
+            for name in *names {
+                if let Some(i) = db.normal.items.iter().find(|i| i.name == *name && !i.spare) {
+                    ui.horizontal(|ui| self.item_link(ui, db, i));
+                }
+            }
+            ui.add_space(4.0);
+        }
+        heading(ui, "How to play");
+        for p in b.play {
+            ui.label(format!("• {p}"));
+        }
+    }
+
+    fn rank_tables(&mut self, ui: &mut Ui, db: &Db, b: &Build, k: &Ranks) {
+        let Some(style) = b.style else {
+            heading(ui, "Hardest hitting spells");
+            egui::Grid::new("spells").num_columns(4).striped(true).spacing([20.0, 5.0]).show(ui, |ui| {
+                for h in ["", "Average", "Slot", "Area"] {
+                    ui.label(RichText::new(h).color(DIM));
+                }
+                ui.end_row();
+                for (id, slot, d) in &k.spells {
+                    let s = &db.normal.spells[db.normal.spell_at[id]];
+                    if ui.link(&s.name).on_hover_text(&s.text).clicked() {
+                        self.visit(Tab::Spells, |o| o.spell = Some(id.clone()));
+                    }
+                    ui.label(format!("{d:.0}"));
+                    ui.label(format!("{slot}"));
+                    ui.label(&s.area);
+                    ui.end_row();
+                }
+            });
+            ui.label(RichText::new("All of a spell's dice on one target, before saves. Damage that repeats each turn counts once per listed part.").small().color(DIM));
+            return;
+        };
+        heading(ui, "Damage, from the game's numbers");
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Enemy AC").color(DIM));
+            ui.add(egui::DragValue::new(&mut self.attack.ac).range(1..=40));
+        });
+        let find = |id: &str| db.normal.item_at.get(id).map(|i| &db.normal.items[*i]);
+        egui::Grid::new("damage").num_columns(4).striped(true).spacing([24.0, 5.0]).show(ui, |ui| {
+            for h in ["Level", "First turn", "Each turn after", if style == Style::Blast { "" } else { "With" }] {
+                ui.label(RichText::new(h).color(DIM));
+            }
+            ui.end_row();
+            for (level, id, d) in &k.levels {
+                ui.label(level.to_string());
+                ui.label(RichText::new(format!("{:.0}", d.opening)).strong().color(GOOD));
+                ui.label(format!("{:.0}", d.turn));
+                ui.label(find(id).map_or("", |i| i.name.as_str()));
+                ui.end_row();
+            }
+        });
+        if style != Style::Blast {
+            heading(ui, "Best weapons by act");
+            if db.places.is_none() {
+                ui.label(RichText::new("Waiting for the item locations...").color(DIM));
+            }
+            for (act, all) in k.weapons.iter().enumerate() {
+                ui.label(RichText::new(format!("By act {}", act + 1)).strong());
+                for (id, d) in all {
+                    if let Some(i) = find(id) {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(format!("{:.0}", d.turn)).strong().color(GOOD)).on_hover_text("Damage a turn at level 12");
+                            self.item_link(ui, db, i);
+                        });
+                    }
+                }
+                ui.add_space(4.0);
+            }
+        }
+        heading(ui, "Class splits compared");
+        ui.label(RichText::new(format!("Every way to split 12 levels over {}, keeping {} {} or more. Total damage over three turns.", b.against.join(", "), b.keep.0, b.keep.1)).small().color(DIM));
+        egui::Grid::new("splits").num_columns(4).striped(true).spacing([24.0, 5.0]).show(ui, |ui| {
+            for h in ["", "3 turns", "First turn", "After"] {
+                ui.label(RichText::new(h).color(DIM));
+            }
+            ui.end_row();
+            let own = b.split(12);
+            for (n, (s, d)) in k.splits.iter().enumerate() {
+                let mine = *s == own;
+                let place = if mine { k.place + 1 } else { n + 1 };
+                let name = format!("{place}. {}{}", minmax::name(s), if mine { "  (this plan)" } else { "" });
+                ui.label(if mine { RichText::new(name).strong().color(GOLD) } else { RichText::new(name) });
+                ui.label(format!("{:.0}", d.fight()));
+                ui.label(format!("{:.0}", d.opening));
+                ui.label(format!("{:.0}", d.turn));
+                ui.end_row();
+            }
+        });
+        egui::CollapsingHeader::new("What the numbers count").id_salt("counts").show(ui, |ui| {
+            for l in [
+                "Counted: weapon dice, enchantment, always-on extra damage, ability, proficiency, Extra Attack, Action Surge, superiority dice, Rage, Sneak Attack, Archery, Dread Ambusher, Tavern Brawler, Divine Smite with the best slots, Quickened Eldritch Blast.",
+                "Great Weapon Master and Sharpshooter are used only when -5 to hit and +10 damage comes out ahead.",
+                "Assumed: normal rolls with no advantage, a stealth start for Assassin, Rage already on, Sneak Attack available, the first feat for the style's own feat and the rest for the main ability.",
+                "Not counted: item effects written as text, elixirs, other fighting styles, party buffs, resistances. Hover an item to read its effects.",
+            ] {
+                ui.label(format!("• {l}"));
+            }
+        });
+    }
+
     fn compare_page(&mut self, ui: &mut Ui, db: &Db, r: &Rules) {
         let items: Vec<&Item> = self.compare.iter().filter_map(|id| r.item_at.get(id)).map(|i| &r.items[*i]).collect();
         if items.is_empty() {
@@ -887,6 +1120,17 @@ impl App {
             None => {}
         }
     }
+}
+
+fn minmax_name(b: &Build) -> String {
+    let mut v: Vec<(&str, u32)> = vec![];
+    for (class, _, n) in b.steps {
+        match v.iter_mut().find(|x| x.0 == *class) {
+            Some(x) => x.1 += n,
+            None => v.push((class, *n)),
+        }
+    }
+    v.iter().map(|(c, n)| format!("{c} {n}")).collect::<Vec<_>>().join(" / ")
 }
 
 fn source(p: &Place) -> String {

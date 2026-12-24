@@ -128,6 +128,8 @@ pub struct Spell {
     pub range: String,
     pub area: String,
     pub damage: Vec<String>,
+    /// "3 projectiles"
+    pub targets: String,
     /// "Dexterity saving throw", "Ranged spell attack"
     pub roll: String,
     pub on_save: String,
@@ -762,6 +764,7 @@ fn spells(stats: &Stats, c: &Common) -> Vec<Spell> {
             range: distance(g("TargetRadius")),
             area,
             damage: damage(id),
+            targets: targets(id),
             roll: match roll(g("SpellRoll")) {
                 r if !r.is_empty() => r,
                 _ if ABILITIES[1..].contains(&save) => format!("{save} saving throw"),

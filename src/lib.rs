@@ -1,8 +1,10 @@
 //! Baldur's Gate 3 items, spells, classes and creatures, read from the local
 //! game files.
 
+mod builds;
 mod calc;
 mod db;
+mod minmax;
 mod pages;
 mod pak;
 mod places;
@@ -27,8 +29,10 @@ const DIM: Color32 = Color32::from_gray(150);
 const GOOD: Color32 = Color32::from_rgb(120, 210, 130);
 
 pub fn run() -> eframe::Result {
+    // debug builds only, for screenshots of long pages
+    let tall = if cfg!(debug_assertions) { std::env::var("BG3_TALL").ok().and_then(|t| t.parse().ok()) } else { None }.unwrap_or(820.0);
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("bg3").with_inner_size([1240.0, 820.0]).with_min_inner_size([860.0, 520.0]),
+        viewport: egui::ViewportBuilder::default().with_title("bg3").with_inner_size([1240.0, tall]).with_min_inner_size([860.0, 520.0]),
         ..Default::default()
     };
     eframe::run_native("bg3", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
@@ -41,12 +45,13 @@ enum Tab {
     Classes,
     Feats,
     Creatures,
+    Builds,
     Compare,
 }
 
 impl Tab {
-    const ALL: [(Tab, &'static str); 6] =
-        [(Tab::Items, "Items"), (Tab::Spells, "Spells"), (Tab::Classes, "Classes"), (Tab::Feats, "Feats"), (Tab::Creatures, "Creatures"), (Tab::Compare, "Compare")];
+    const ALL: [(Tab, &'static str); 7] =
+        [(Tab::Items, "Items"), (Tab::Spells, "Spells"), (Tab::Classes, "Classes"), (Tab::Feats, "Feats"), (Tab::Creatures, "Creatures"), (Tab::Builds, "Builds"), (Tab::Compare, "Compare")];
 }
 
 #[derive(PartialEq, Clone, Copy, Debug)]
@@ -110,6 +115,7 @@ struct Open {
     class: usize,
     subclass: Option<usize>,
     feat: usize,
+    build: usize,
 }
 
 struct App {
@@ -130,6 +136,7 @@ struct App {
     back: Vec<(Tab, Open)>,
     compare: Vec<String>,
     attack: Attack,
+    ranks: Option<pages::Ranks>,
 }
 
 impl App {
@@ -178,6 +185,7 @@ impl App {
             back: vec![],
             compare: vec![],
             attack: Attack { ability: 3, proficiency: 2, hit: 0, damage: 0, ac: 15, crit: 20, edge: Edge::None, attacks: 1, both_hands: false },
+            ranks: None,
         };
         if !app.path.is_empty() {
             app.load(&cc.egui_ctx);
@@ -211,6 +219,7 @@ impl App {
                 Ok(p) => {
                     db.add_places(p);
                     self.found = None;
+                    self.ranks = None;
                     self.f.places = true;
                 }
                 Err(e) => db.warnings.push(format!("Item locations: {e}")),
@@ -270,6 +279,7 @@ impl App {
                 self.open.subclass = sub.parse().ok();
             }
             Tab::Feats => self.open.feat = id.parse().unwrap_or(0),
+            Tab::Builds => self.open.build = id.parse().unwrap_or(0),
             Tab::Compare => self.compare = id.split(',').map(String::from).collect(),
         }
     }

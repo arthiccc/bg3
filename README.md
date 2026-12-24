@@ -16,6 +16,7 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust). built w
 - **spells:** damage, saves, range, upcasting, which classes learn it and at what level, which items give it
 - **classes:** what all 12 classes and their subclasses get, level by level. feats too
 - **enemies:** hp on every difficulty, resistances, immunities, features
+- **builds:** a level 1 to 12 plan for all 10 companions. the app works out the damage itself from ur game files: best weapons u can get by each act, damage per turn vs any AC, and every class split compared
 - **honour mode** switch, and what it changes on each page
 - **compare** up to 6 weapons or armour pieces side by side
 - search looks in effects, traders and areas too, typos are ok
@@ -24,11 +25,14 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust). built w
 
 ![where an item is](docs/where.png)
 
+![companion build](docs/build.png)
+
 ## not in it yet
 
 - some items have no source in the files. those are given in a conversation or never used, and the page says so
 - quest rewards show the quest's internal name, not its journal title
 - some creatures only have an internal name
+- the build maths counts dice, bonuses and class rules, not item effects that are only written as text. what's in and out is listed on the page
 - an enemy's final AC. it shows the value in the files, before dex and gear
 - languages other than english
 
