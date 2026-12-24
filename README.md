@@ -12,6 +12,8 @@ ur install already has all the data, so this just reads it. no server, no accoun
 
 same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust). built w/ Claude.
 
+![home](docs/home.png)
+
 ![item page](docs/items.png)
 
 - **items:** real stats, effects and the spells they give. filter by type, rarity + act, sort by damage or AC
@@ -29,7 +31,9 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust). built w
 - **builds:** a level 1 to 12 plan for all 10 companions. the app works out the damage itself from ur game files: best weapons u can get by each act, damage per turn vs any AC, and every class split compared
 - **honour mode** switch, and what it changes on each page
 - **compare** up to 6 weapons or armour pieces side by side
-- search looks in effects, traders and areas too, typos are ok
+- **home:** pick the act ur in and jump to its quests, map, easy to miss stuff and shopping list. pin pages to keep them there
+- **search** (ctrl+f) finds anything by name: items, spells, quests, people, maps, traders. typos are ok. each list also has its own filter
+- up/down goes through a list, alt+left goes back, ctrl and + or - changes the text size. it remembers ur ticks, pins and settings
 
 ![creature page](docs/creature.png)
 
@@ -58,7 +62,7 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust). built w
 
 open the exe. windows may say it "protected your pc" cuz the exe isn't signed: click **more info**, then **run anyway**.
 
-if it doesn't find the game by itself, paste the folder's path at the top right or drop the folder on the window. it's the one w/ `Data` and `bin` inside.
+if it doesn't find the game by itself, paste the folder's path or drop the folder on the window. it's the one w/ `Data` and `bin` inside.
 
 to test against a real install: `BG3_PATH="D:\...\Baldurs Gate 3" cargo test`
 

@@ -1,12 +1,12 @@
 [package]
 name = "bg3"
-version = "0.8.2"
+version = "0.9.0"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 
 [dependencies]
 bcdec_rs = "0.2.1"
-eframe = "0.38.1"
+eframe = { version = "0.38.1", features = ["persistence"] }
 lewton = "0.10.2"
 lz4_flex = "0.14.2"
 miniz_oxide = "0.8.9"

@@ -8,7 +8,7 @@ use crate::db::{Class, Creature, Db, Item, Level, Rarity, Rules, Spell};
 use crate::minmax::{self, Damage, Split, Style};
 use crate::places::{Seller, Find, How, Place, Places};
 use crate::quests::{self, ACTS, Outcome, Quests, region};
-use crate::{App, DIM, GOLD, GOOD, Kind, Sort, Tab, View, advice, essentials, search, text};
+use crate::{App, DIM, GOLD, GOOD, Kind, Sort, Tab, View, advice, essentials, home, search, text};
 
 /// The min-max tables of the open build. Kept, since they go through every weapon.
 pub struct Ranks {
@@ -117,7 +117,7 @@ impl App {
     pub fn pages(&mut self, ui: &mut Ui, db: &Db) {
         let r = db.rules(self.f.honour);
         self.f.view = self.open.view;
-        if self.f.tab != Tab::Compare {
+        if !matches!(self.f.tab, Tab::Compare | Tab::Home) {
             egui::Panel::left("list").default_size(330.0).size_range(260.0..=460.0).show(ui, |ui| self.list(ui, db, r));
         }
         if self.f.tab == Tab::Maps {
@@ -125,10 +125,12 @@ impl App {
             return;
         }
         egui::CentralPanel::default().show(ui, |ui| {
-            egui::ScrollArea::both().id_salt((self.f.tab as u8, &self.open.item, &self.open.spell)).auto_shrink(false).show(ui, |ui| {
+            egui::ScrollArea::both().id_salt((self.f.tab as u8, self.here(db))).auto_shrink(false).show(ui, |ui| {
                 // long text wraps at a readable width
                 ui.set_max_width(ui.available_width().min(if self.f.tab == Tab::Compare { f32::INFINITY } else { 860.0 }));
+                self.pin_button(ui, db);
                 match self.f.tab {
+                    Tab::Home => self.home_page(ui, db),
                     Tab::Items => self.item_page(ui, db, r),
                     Tab::Spells => self.spell_page(ui, db, r),
                     Tab::Classes => self.class_page(ui, db, r),
@@ -145,15 +147,55 @@ impl App {
         });
     }
 
+    /// Keeps the open page on the start page.
+    fn pin_button(&mut self, ui: &mut Ui, db: &Db) {
+        let Some(key) = self.here(db).filter(|k| home::describe(db, db.rules(self.f.honour), k).is_some()) else { return };
+        let on = self.pins.contains(&key);
+        // in the corner, next to the title
+        let at = egui::Rect::from_min_size(egui::pos2(ui.max_rect().left() + ui.available_width() - 84.0, ui.cursor().top() + 8.0), vec2(80.0, 24.0));
+        let b = egui::Button::selectable(on, if on { "★ Pinned" } else { "☆ Pin" });
+        let mut corner = ui.new_child(egui::UiBuilder::new().max_rect(at).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        if corner.add(b).on_hover_text(if on { "Take it off the start page" } else { "Keep it on the start page" }).clicked() {
+            if on {
+                self.pins.retain(|p| *p != key);
+            } else {
+                self.pins.push(key);
+            }
+        }
+    }
+
+    /// Everything that narrows the list, except the text.
+    pub fn clear_filters(&mut self) {
+        let f = &mut self.f;
+        (f.group, f.rarity, f.act) = (String::new(), None, String::new());
+        (f.level, f.class, f.school) = (None, String::new(), String::new());
+        (f.concentration, f.ritual, f.who) = (false, false, String::new());
+    }
+
+    /// Whether the open tab's list is narrowed down.
+    fn filtered(&self) -> bool {
+        let f = &self.f;
+        let act = !f.act.is_empty();
+        !f.query.is_empty()
+            || match f.tab {
+                Tab::Items => act || !f.group.is_empty() || f.rarity.is_some(),
+                Tab::Spells => f.level.is_some() || !f.class.is_empty() || !f.school.is_empty() || f.concentration || f.ritual,
+                Tab::Maps => act,
+                Tab::Quests => act || (f.view == View::Talks && !f.who.is_empty()),
+                _ => false,
+            }
+    }
+
     // ------------------------------------------------------------- lists
 
     fn filters(&mut self, ui: &mut Ui, db: &Db, r: &Rules) {
         ui.add_space(6.0);
-        ui.add(egui::TextEdit::singleline(&mut self.f.query).hint_text(match self.f.tab {
-            Tab::Items => "Search names, effects, traders, areas",
-            Tab::Maps => "Search maps and waypoints",
-            Tab::Quests => "Search titles, people, lines",
-            _ => "Search names and effects",
+        ui.add(egui::TextEdit::singleline(&mut self.f.query).id(egui::Id::unique("filter")).hint_text(match self.f.tab {
+            Tab::Items => "Filter by name, effect, trader or area",
+            Tab::Maps => "Filter maps and waypoints",
+            Tab::Quests => "Filter by title, person or line",
+            Tab::Spells | Tab::Feats => "Filter by name or effect",
+            _ => "Filter this list",
         }).desired_width(f32::INFINITY));
         let combo = |ui: &mut Ui, id: &str, all: &str, value: &mut String, mut options: Vec<String>| {
             options.sort();
@@ -168,7 +210,7 @@ impl App {
         match self.f.tab {
             Tab::Items => {
                 ui.horizontal(|ui| {
-                    for (k, name) in [(Kind::Weapons, "Weapons"), (Kind::Worn, "Armour + jewellery"), (Kind::Other, "Other")] {
+                    for (k, name) in [(Kind::All, "All"), (Kind::Weapons, "Weapons"), (Kind::Worn, "Armour + jewellery"), (Kind::Other, "Other")] {
                         if ui.selectable_label(self.f.kind == k, name).clicked() {
                             self.f.kind = k;
                             self.f.group.clear();
@@ -177,7 +219,7 @@ impl App {
                 });
                 ui.horizontal(|ui| {
                     let kind = self.f.kind;
-                    let groups = r.items.iter().filter(|i| kind_of(i) == kind).map(|i| i.group.clone()).collect();
+                    let groups = r.items.iter().filter(|i| kind == Kind::All || kind_of(i) == kind).map(|i| i.group.clone()).collect();
                     combo(ui, "group", "All types", &mut self.f.group, groups);
                     egui::ComboBox::from_id_salt("sort")
                         .selected_text(match self.f.sort {
@@ -279,7 +321,7 @@ impl App {
                 .items
                 .iter()
                 .enumerate()
-                .filter(|(_, i)| kind_of(i) == f.kind && (f.group.is_empty() || i.group == f.group) && f.rarity.is_none_or(|x| x == i.rarity) && (f.spare || !i.spare))
+                .filter(|(_, i)| (f.kind == Kind::All || kind_of(i) == f.kind) && (f.group.is_empty() || i.group == f.group) && f.rarity.is_none_or(|x| x == i.rarity) && (f.spare || !i.spare))
                 .filter(|(_, i)| f.act.is_empty() || db.places.as_ref().is_some_and(|p| p.sure(&i.id).any(|x| x.act == f.act)))
                 .filter_map(|(n, i)| Some((score(&i.name, &i.id, &|| format!("{}\n{}\n{}", i.boosts.join("\n"), effect(&i.passives), db.places.as_ref().map_or(String::new(), |p| sources(p, &i.id))))?, n)))
                 .collect(),
@@ -358,7 +400,7 @@ impl App {
                         .collect(),
                 }
             }),
-            Tab::Compare => vec![],
+            Tab::Compare | Tab::Home => vec![],
         };
         if f.tab == Tab::Items {
             match f.sort {
@@ -376,13 +418,76 @@ impl App {
 
     fn list(&mut self, ui: &mut Ui, db: &Db, r: &Rules) {
         self.filters(ui, db, r);
+        // a link can lead to an item the open kind doesn't have
+        if self.reveal
+            && self.f.tab == Tab::Items
+            && self.f.kind != Kind::All
+            && let Some(i) = self.open.item.as_ref().and_then(|id| r.item_at.get(id))
+        {
+            let kind = kind_of(&r.items[*i]);
+            if kind != self.f.kind {
+                self.f.kind = kind;
+                self.f.group.clear();
+            }
+        }
+        let changed = self.made.as_ref() != Some(&self.f);
         self.make_rows(db, r);
-        ui.label(RichText::new(format!("{} shown", self.rows.len())).color(DIM).small());
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("{} shown", self.rows.len())).color(DIM).small());
+            if self.filtered() && ui.link(RichText::new("Clear filters").small()).clicked() {
+                self.f.query.clear();
+                self.clear_filters();
+            }
+        });
         ui.separator();
+        let waiting = self.finding.is_some() && ((self.f.tab == Tab::Quests && db.quests.is_none()) || (self.f.tab == Tab::Maps && db.places.is_none()));
+        if self.rows.is_empty() && !waiting {
+            ui.add_space(10.0);
+            ui.label("Nothing here fits");
+            if !self.f.query.trim().is_empty() && ui.button("Search everything instead").clicked() {
+                self.query = std::mem::take(&mut self.f.query);
+                self.focus_search = true;
+            }
+        }
+        let mut pick = None;
+        // up and down, unless something else is using the keys
+        let busy = ui.memory(|m| m.focused()).is_some_and(|f| f != egui::Id::unique("filter"));
+        let step = if busy || self.rows.is_empty() {
+            0
+        } else {
+            ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) as i32 - i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) as i32)
+        };
+        // a different list starts at the top
+        let mut offset = changed.then_some(0.0);
+        if step != 0 || self.reveal {
+            let at = self.rows.iter().position(|n| self.is_open(r, db, *n));
+            let to = if step == 0 { at } else { Some(at.map_or(0, |a| (a as i32 + step).clamp(0, self.rows.len() as i32 - 1) as usize)) };
+            if let Some(to) = to {
+                if step != 0 {
+                    pick = Some(self.rows[to]);
+                    self.stepped.0 = true;
+                }
+                let (top, (from, height)) = (to as f32 * (ICON + 6.0 + ui.spacing().item_spacing.y), self.list_view);
+                if step == 0 {
+                    if changed || top < from || top + ICON > from + height {
+                        offset = Some((top - height / 2.0).max(0.0));
+                    }
+                } else if top < from {
+                    offset = Some(top);
+                } else if top + ICON + 6.0 > from + height {
+                    offset = Some(top + ICON + 10.0 - height);
+                }
+            }
+            // lists that are still being read get another chance
+            self.reveal &= waiting;
+        }
         let areas = if self.f.tab == Tab::Quests { db.quests.as_ref().map(|q| q.areas()).unwrap_or_default() } else { vec![] };
         let chapters: Vec<(String, String)> = (0..essentials::pages()).map(essentials::page).collect();
-        let mut pick = None;
-        egui::ScrollArea::vertical().id_salt(("rows", self.f.tab as u8, self.f.view as u8)).auto_shrink(false).show_rows(ui, ICON + 6.0, self.rows.len(), |ui, range| {
+        let mut area = egui::ScrollArea::vertical().id_salt(("rows", self.f.tab as u8, self.f.view as u8)).auto_shrink(false);
+        if let Some(y) = offset {
+            area = area.vertical_scroll_offset(y);
+        }
+        let done = area.show_rows(ui, ICON + 6.0, self.rows.len(), |ui, range| {
             for n in &self.rows[range] {
                 let n = *n;
                 let mut sub = String::new();
@@ -459,20 +564,12 @@ impl App {
                         }
                     });
                 });
-                let id = match self.f.tab {
-                    Tab::Items => r.items[n].id.as_str(),
-                    Tab::Spells => r.spells[n].id.as_str(),
-                    Tab::Creatures => r.creatures[n].id.as_str(),
-                    _ => "",
-                };
-                if !id.is_empty() {
-                    hit.clone().on_hover_text(id);
-                }
                 if hit.clicked() {
                     pick = Some(n);
                 }
             }
         });
+        self.list_view = (done.state.clamped_offset().y, done.inner_rect.height());
         if let Some(n) = pick {
             match self.f.tab {
                 Tab::Items => self.open.item = Some(r.items[n].id.clone()),
@@ -488,8 +585,29 @@ impl App {
                 },
                 Tab::Essentials => self.open.essentials = n,
                 Tab::Builds => self.open.build = n,
-                Tab::Compare => {}
+                Tab::Compare | Tab::Home => {}
             }
+        }
+    }
+
+    /// Whether a row of the list is the page that's open.
+    fn is_open(&self, r: &Rules, db: &Db, n: usize) -> bool {
+        let o = &self.open;
+        match self.f.tab {
+            Tab::Items => o.item.as_ref() == Some(&r.items[n].id),
+            Tab::Spells => o.spell.as_ref() == Some(&r.spells[n].id),
+            Tab::Creatures => o.creature.as_ref().is_some_and(|c| c.0 == r.creatures[n].id && c.1 == r.creatures[n].name),
+            Tab::Classes => o.class == n,
+            Tab::Feats => o.feat == n,
+            Tab::Maps => o.map == n,
+            Tab::Builds => o.build == n,
+            Tab::Essentials => o.essentials == n,
+            Tab::Quests => match self.f.view {
+                View::Quests => db.quests.as_ref().is_some_and(|q| o.quest.as_ref() == Some(&q.quests[n].id)),
+                View::Talks => o.talk == n,
+                View::Missable => o.area == n,
+            },
+            Tab::Compare | Tab::Home => false,
         }
     }
 
@@ -574,15 +692,10 @@ impl App {
         ui.label(RichText::new(format!("Internal name: {id}")).small().color(DIM));
     }
 
-    fn nothing(ui: &mut Ui, what: &str) {
-        ui.add_space(60.0);
-        ui.vertical_centered(|ui| ui.label(RichText::new(format!("Pick {what} from the list")).color(DIM)));
-    }
-
     // ------------------------------------------------------------- pages
 
     fn item_page(&mut self, ui: &mut Ui, db: &Db, r: &Rules) {
-        let Some(i) = self.open.item.as_ref().and_then(|id| r.item_at.get(id)).map(|i| &r.items[*i]) else { return Self::nothing(ui, "an item") };
+        let Some(i) = self.open.item.as_ref().and_then(|id| r.item_at.get(id)).map(|i| &r.items[*i]) else { return self.nothing(ui, db, "an item") };
         self.title(ui, db, &i.name, &i.icon, rarity_color(i.rarity), &format!("{} · {}", i.rarity.label(), i.group));
         if matches!(i.kind, "Weapon" | "Armor") {
             let at = self.compare.iter().position(|c| *c == i.id);
@@ -802,7 +915,7 @@ impl App {
     }
 
     fn spell_page(&mut self, ui: &mut Ui, db: &Db, r: &Rules) {
-        let Some(s) = self.open.spell.as_ref().and_then(|id| r.spell_at.get(id)).map(|i| &r.spells[*i]) else { return Self::nothing(ui, "a spell") };
+        let Some(s) = self.open.spell.as_ref().and_then(|id| r.spell_at.get(id)).map(|i| &r.spells[*i]) else { return self.nothing(ui, db, "a spell") };
         let under = if s.school.is_empty() { "Action or ability".to_string() } else { format!("{} · {}", level_name(s.level), s.school) };
         self.title(ui, db, &s.name, &s.icon, Color32::WHITE, &under);
         if !s.text.is_empty() {
@@ -854,7 +967,7 @@ impl App {
     }
 
     fn class_page(&mut self, ui: &mut Ui, db: &Db, r: &Rules) {
-        let Some(c) = db.classes.get(self.open.class) else { return Self::nothing(ui, "a class") };
+        let Some(c) = db.classes.get(self.open.class) else { return self.nothing(ui, db, "a class") };
         let sub = self.open.subclass.and_then(|s| c.subclasses.get(s));
         let casting = if c.casting.is_empty() { String::new() } else { format!(" · casts with {}", c.casting) };
         self.title(ui, db, &c.name, "", Color32::WHITE, &format!("{} HP at level 1, +{} per level, plus Constitution · {}{casting}", c.hp.0, c.hp.1, c.ability));
@@ -916,7 +1029,7 @@ impl App {
     }
 
     fn feat_page(&mut self, ui: &mut Ui, db: &Db, r: &Rules) {
-        let Some(f) = db.feats.get(self.open.feat) else { return Self::nothing(ui, "a feat") };
+        let Some(f) = db.feats.get(self.open.feat) else { return self.nothing(ui, db, "a feat") };
         self.title(ui, db, &f.name, "", Color32::WHITE, "Feat");
         ui.label(&f.text);
         if f.passives.iter().any(|p| db.passive(r, p).is_some_and(|p| !p.text.is_empty())) {
@@ -931,7 +1044,7 @@ impl App {
 
     fn creature_page(&mut self, ui: &mut Ui, db: &Db, r: &Rules) {
         let find = |(id, name): &(String, String)| r.creatures.iter().find(|c| c.id == *id && c.name == *name);
-        let Some(c) = self.open.creature.as_ref().and_then(find) else { return Self::nothing(ui, "a creature") };
+        let Some(c) = self.open.creature.as_ref().and_then(find) else { return self.nothing(ui, db, "a creature") };
         self.title(ui, db, &c.name, "", Color32::WHITE, if c.unnamed { "Internal name only" } else { "" });
         egui::Grid::new("hp").num_columns(3).spacing([28.0, 4.0]).show(ui, |ui| {
             for (name, percent) in [("Explorer", c.hp_easy), ("Balanced", 100), (if self.f.honour { "Honour" } else { "Tactician" }, c.hp_hard)] {
@@ -1685,7 +1798,7 @@ impl App {
 
     fn quest_page(&mut self, ui: &mut Ui, db: &Db, q: &Quests) {
         let Some(n) = self.open.quest.as_ref().and_then(|id| q.quest(id)) else {
-            Self::nothing(ui, "quest");
+            self.nothing(ui, db, "a quest");
             ui.label(RichText::new("Gold ones have a recommended ending. That's act 1 for now").color(DIM));
             return;
         };

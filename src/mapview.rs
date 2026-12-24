@@ -343,10 +343,12 @@ impl App {
         }
 
         // the ribbon with the name, and the position under the mouse
-        let wide = painter.layout_no_wrap(map.name.clone(), FontId::proportional(19.0), Color32::from_rgb(44, 30, 18));
+        let wide = painter.layout_no_wrap(map.name.clone(), FontId::proportional(19.0), Color32::from_rgb(255, 240, 210));
         let top = Rect::from_center_size(pos2(view.center().x, view.top() + 36.0), vec2((wide.size().x + 130.0).max(250.0), 62.0));
         art("map_banner_2", top);
-        painter.galley(top.center() - wide.size() / 2.0 - vec2(0.0, 5.0), wide, Color32::BLACK);
+        let at = top.center() - wide.size() / 2.0 - vec2(0.0, 8.0);
+        painter.galley_with_override_text_color(at + vec2(1.0, 1.0), wide.clone(), Color32::from_black_alpha(200));
+        painter.galley(at, wide, Color32::WHITE);
         if let Some(m) = mouse {
             let (x, z) = (v.mid[0] + (m.x - view.center().x) / v.zoom, v.mid[1] - (m.y - view.center().y) / v.zoom);
             let text = format!("X {x:.0}  Y {z:.0}");
@@ -450,9 +452,7 @@ impl App {
                 self.visit(Tab::Items, |o| o.item = Some(id));
             }
             Some(Goes::Stock(who)) => {
-                self.visit(Tab::Items, |_| ());
-                self.f.query = who;
-                (self.f.group, self.f.act, self.f.rarity) = (String::new(), String::new(), None);
+                self.stock(&who);
             }
             Some(Goes::Quest(id)) => self.visit(Tab::Quests, |o| (o.view, o.quest) = (View::Quests, Some(id))),
             Some(Goes::Creature(id, name)) => self.visit(Tab::Creatures, |o| o.creature = Some((id, name))),

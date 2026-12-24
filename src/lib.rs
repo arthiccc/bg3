@@ -6,6 +6,7 @@ mod builds;
 mod calc;
 mod db;
 mod essentials;
+mod home;
 mod mapview;
 mod minmax;
 mod pages;
@@ -49,6 +50,7 @@ pub fn run() -> eframe::Result {
 
 #[derive(PartialEq, Clone, Copy, Debug)]
 enum Tab {
+    Home,
     Items,
     Spells,
     Classes,
@@ -71,12 +73,18 @@ enum View {
 }
 
 impl Tab {
-    const ALL: [(Tab, &'static str); 10] =
-        [(Tab::Items, "Items"), (Tab::Spells, "Spells"), (Tab::Classes, "Classes"), (Tab::Feats, "Feats"), (Tab::Creatures, "Creatures"), (Tab::Quests, "Quests"), (Tab::Maps, "Maps"), (Tab::Builds, "Builds"), (Tab::Essentials, "Essentials"), (Tab::Compare, "Compare")];
+    /// In groups: looking things up, playing, and comparing.
+    const ALL: [&'static [(Tab, &'static str)]; 4] = [
+        &[(Tab::Home, "Home")],
+        &[(Tab::Quests, "Quests"), (Tab::Maps, "Maps"), (Tab::Essentials, "Essentials"), (Tab::Builds, "Builds")],
+        &[(Tab::Items, "Items"), (Tab::Spells, "Spells"), (Tab::Classes, "Classes"), (Tab::Feats, "Feats"), (Tab::Creatures, "Creatures")],
+        &[(Tab::Compare, "Compare")],
+    ];
 }
 
 #[derive(PartialEq, Clone, Copy, Debug)]
 enum Kind {
+    All,
     Weapons,
     Worn,
     Other,
@@ -151,6 +159,14 @@ struct Open {
     area: usize,
 }
 
+/// Where Back and Forward return to.
+struct Stop {
+    tab: Tab,
+    open: Open,
+    query: String,
+    kind: Kind,
+}
+
 /// What the background thread reads, in this order.
 enum Part {
     Places(Places),
@@ -173,7 +189,29 @@ struct App {
     made: Option<Filter>,
     rows: Vec<usize>,
     open: Open,
-    back: Vec<(Tab, Open)>,
+    back: Vec<Stop>,
+    forward: Vec<Stop>,
+    /// opened through a link, so it counts as recent and the list scrolls to it
+    linked: bool,
+    /// reached with the arrow keys: this page, the one before it
+    stepped: (bool, bool),
+    reveal: bool,
+    /// the list's scroll position and height
+    list_view: (f32, f32),
+    /// the search over everything: text, what it was looked up with, results
+    query: String,
+    hits: ((String, bool, bool, bool), Vec<String>),
+    hit: usize,
+    hits_open: bool,
+    hits_rect: egui::Rect,
+    focus_search: bool,
+    /// keys of pages, see home.rs
+    pins: Vec<String>,
+    recent: Vec<String>,
+    last: Option<String>,
+    /// the act picked on the start page
+    act: &'static str,
+    zoom: f32,
     compare: Vec<String>,
     attack: Attack,
     ranks: Option<pages::Ranks>,
@@ -200,10 +238,16 @@ impl App {
             s.visuals.hyperlink_color = GOLD;
             s.visuals.widgets.noninteractive.fg_stroke.color = Color32::from_gray(212);
             s.interaction.selectable_labels = true;
+            // the default is too small to read comfortably
+            s.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(11.5));
         });
         let saved = cc.storage.and_then(|s| s.get_string("path")).filter(|p| !p.is_empty());
         let forced = if cfg!(debug_assertions) { std::env::var("BG3_PATH").ok() } else { None };
         let path = forced.or(saved).or_else(|| steam::find().map(|p| p.display().to_string())).unwrap_or_default();
+        let get = |k: &str| cc.storage.and_then(|s| s.get_string(k));
+        let lines = |k: &str| get(k).map(|s| s.lines().map(String::from).collect::<Vec<_>>()).unwrap_or_default();
+        let zoom = get("zoom").and_then(|z| z.parse().ok()).unwrap_or(1.0_f32).clamp(0.6, 2.5);
+        cc.egui_ctx.set_zoom_factor(zoom);
         let mut app = App {
             path,
             db: None,
@@ -213,8 +257,8 @@ impl App {
             sheets: vec![],
             found: None,
             f: Filter {
-                tab: Tab::Items,
-                honour: false,
+                tab: Tab::Home,
+                honour: get("honour").is_some_and(|h| h == "1"),
                 query: String::new(),
                 kind: Kind::Weapons,
                 group: String::new(),
@@ -238,6 +282,22 @@ impl App {
             rows: vec![],
             open: Open::default(),
             back: vec![],
+            forward: vec![],
+            linked: false,
+            stepped: (false, false),
+            reveal: false,
+            list_view: (0.0, 0.0),
+            query: String::new(),
+            hits: Default::default(),
+            hit: 0,
+            hits_open: false,
+            hits_rect: egui::Rect::NOTHING,
+            focus_search: false,
+            pins: lines("pins"),
+            recent: lines("recent"),
+            last: None,
+            act: get("act").and_then(|a| essentials::SHOPS.into_iter().find(|x| *x == a)).unwrap_or(essentials::SHOPS[0]),
+            zoom,
             compare: vec![],
             attack: Attack { ability: 3, proficiency: 2, hit: 0, damage: 0, ac: 15, crit: 20, edge: Edge::None, attacks: 1, both_hands: false },
             ranks: None,
@@ -301,6 +361,11 @@ impl App {
                     self.f.quests = true;
                 }
                 Ok(Part::Places(p)) => {
+                    if self.open.map == 0
+                        && let Some(n) = home::main_map(&p, self.act)
+                    {
+                        self.open.map = n;
+                    }
                     db.add_places(p);
                     self.found = None;
                     self.ranks = None;
@@ -372,10 +437,11 @@ impl App {
         }
         let Ok(v) = std::env::var("BG3_OPEN") else { return };
         let (tab, id) = v.split_once('/').unwrap_or((&v, ""));
-        self.f.tab = Tab::ALL.into_iter().find(|t| t.1 == tab).map_or(Tab::Items, |t| t.0);
+        self.f.tab = Tab::ALL.into_iter().flatten().find(|t| t.1 == tab).map_or(Tab::Items, |t| t.0);
         self.spoilers = std::env::var("BG3_SPOILERS").is_ok();
         self.f.honour = std::env::var("BG3_HONOUR").is_ok();
         match self.f.tab {
+            Tab::Home => {}
             Tab::Items => self.open.item = Some(id.into()),
             Tab::Spells => self.open.spell = Some(id.into()),
             Tab::Creatures => self.open.creature = id.split_once('/').map(|(a, b)| (a.into(), b.into())),
@@ -401,45 +467,112 @@ impl App {
         }
     }
 
+    fn stop(&self) -> Stop {
+        Stop { tab: self.f.tab, open: self.open.clone(), query: self.f.query.clone(), kind: self.f.kind }
+    }
+
+    fn return_to(&mut self, s: Stop) {
+        (self.f.tab, self.open, self.f.query, self.f.kind) = (s.tab, s.open, s.query, s.kind);
+        self.reveal = true;
+    }
+
     /// Opens something from a link, so Back can return.
     fn visit(&mut self, tab: Tab, change: impl FnOnce(&mut Open)) {
-        self.back.push((self.f.tab, self.open.clone()));
+        self.back.push(self.stop());
+        self.forward.clear();
+        if self.f.tab != tab {
+            self.f.query.clear();
+        }
         self.f.tab = tab;
         change(&mut self.open);
+        (self.linked, self.reveal) = (true, true);
+    }
+
+    fn go_back(&mut self) {
+        if let Some(s) = self.back.pop() {
+            self.forward.push(self.stop());
+            self.return_to(s);
+        }
+    }
+
+    fn go_forward(&mut self) {
+        if let Some(s) = self.forward.pop() {
+            self.back.push(self.stop());
+            self.return_to(s);
+        }
+    }
+
+    fn settings(&mut self, ui: &mut egui::Ui) {
+        ui.set_width(340.0);
+        ui.label(RichText::new("Text size").color(DIM));
+        ui.horizontal(|ui| {
+            for (name, z) in [("Small", 0.9), ("Normal", 1.0), ("Large", 1.15), ("Larger", 1.3), ("Huge", 1.5)] {
+                if ui.selectable_label((self.zoom - z).abs() < 0.02, name).clicked() {
+                    ui.ctx().set_zoom_factor(z);
+                }
+            }
+        });
+        ui.separator();
+        ui.checkbox(&mut self.f.honour, "Honour mode").on_hover_text("Use the changes the game loads on top in Honour mode");
+        ui.checkbox(&mut self.spoilers, "Show quest spoilers").on_hover_text("Open the endings without clicking each one");
+        ui.separator();
+        ui.label(RichText::new("Game folder").color(DIM));
+        ui.add(egui::TextEdit::singleline(&mut self.path).hint_text(r"D:\...\Baldurs Gate 3").desired_width(f32::INFINITY));
+        if ui.add_enabled(self.loading.is_none(), egui::Button::new("Read it again")).on_hover_text("After a game update, or if you changed the folder").clicked() {
+            let ctx = ui.ctx().clone();
+            self.load(&ctx);
+            ui.close();
+        }
     }
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::top("top").show(ui, |ui| {
-            ui.add_space(4.0);
+            ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.label(RichText::new("bg3").strong().size(20.0).color(GOLD));
-                if self.db.is_some() {
-                    ui.add_space(8.0);
-                    for (tab, name) in Tab::ALL {
-                        let name = if tab == Tab::Compare && !self.compare.is_empty() { format!("{name} ({})", self.compare.len()) } else { name.to_string() };
-                        if ui.selectable_label(self.f.tab == tab, RichText::new(name).size(15.0)).clicked() && self.f.tab != tab {
-                            self.back.push((self.f.tab, self.open.clone()));
-                            self.f.tab = tab;
-                            self.f.query.clear();
+                let Some(db) = self.db.take() else { return };
+                ui.add_space(6.0);
+                if ui.add_enabled(!self.back.is_empty(), egui::Button::new("⬅")).on_hover_text("Back (Alt+Left, or the mouse's back button)").clicked() {
+                    self.go_back();
+                }
+                if ui.add_enabled(!self.forward.is_empty(), egui::Button::new("➡")).on_hover_text("Forward (Alt+Right)").clicked() {
+                    self.go_forward();
+                }
+                let width = (ui.available_width() - 330.0).clamp(220.0, 520.0);
+                self.search_box(ui, &db, width);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    egui::containers::menu::MenuButton::new("⚙ Settings")
+                        .config(egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
+                        .ui(ui, |ui| self.settings(ui));
+                    if self.f.honour && ui.button(RichText::new("Honour mode").color(GOLD)).on_hover_text("Numbers are for Honour mode. Click to turn it off").clicked() {
+                        self.f.honour = false;
+                    }
+                    if self.finding.is_some() {
+                        let what = if db.places.is_none() { "maps and traders" } else if db.quests.is_none() { "quests" } else { "voices" };
+                        ui.label(RichText::new(format!("Reading {what}")).small().color(DIM));
+                        ui.add(egui::Spinner::new().size(12.0));
+                    }
+                });
+                self.db = Some(db);
+            });
+            if self.db.is_some() {
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    for (i, group) in Tab::ALL.into_iter().enumerate() {
+                        if i > 0 {
+                            ui.separator();
+                        }
+                        for (tab, name) in group {
+                            let name = if *tab == Tab::Compare && !self.compare.is_empty() { format!("{name} ({})", self.compare.len()) } else { name.to_string() };
+                            if ui.selectable_label(self.f.tab == *tab, RichText::new(name).size(15.0)).clicked() && self.f.tab != *tab {
+                                self.visit(*tab, |_| ());
+                                self.linked = false;
+                            }
                         }
                     }
-                    ui.separator();
-                    if ui.add_enabled(!self.back.is_empty(), egui::Button::new("Back")).clicked()
-                        && let Some((tab, open)) = self.back.pop()
-                    {
-                        self.f.tab = tab;
-                        self.open = open;
-                    }
-                    ui.toggle_value(&mut self.f.honour, "Honour mode").on_hover_text("Use the changes the game loads on top in Honour mode");
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add_enabled(self.loading.is_none(), egui::Button::new(if self.db.is_some() { "Reload" } else { "Load" })).clicked() {
-                        let ctx = ui.ctx().clone();
-                        self.load(&ctx);
-                    }
-                    ui.add(egui::TextEdit::singleline(&mut self.path).hint_text(r"D:\...\Baldurs Gate 3").desired_width(ui.available_width().min(320.0)));
                 });
-            });
+            }
             if let Some(e) = &self.error {
                 ui.colored_label(Color32::from_rgb(240, 120, 100), e);
             }
@@ -459,6 +592,9 @@ impl eframe::App for App {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         storage.set_string("path", self.path.clone());
         storage.set_string("have", self.have.iter().cloned().collect::<Vec<_>>().join("\n"));
+        for (k, v) in [("pins", self.pins.join("\n")), ("recent", self.recent.join("\n")), ("act", self.act.into()), ("zoom", self.zoom.to_string()), ("honour", if self.f.honour { "1" } else { "0" }.into())] {
+            storage.set_string(k, v);
+        }
         storage.set_string("volume", self.volume.to_string());
         storage.set_string("spoilers", if self.spoilers { "1" } else { "0" }.into());
     }
@@ -471,6 +607,19 @@ impl eframe::App for App {
             self.path = p.display().to_string();
             self.load(&ctx);
         }
+        self.zoom = ctx.zoom_factor();
+        let (back, forward) = ctx.input_mut(|i| {
+            use egui::{Key, Modifiers, PointerButton};
+            (
+                i.consume_key(Modifiers::ALT, Key::ArrowLeft) || i.pointer.button_pressed(PointerButton::Extra1),
+                i.consume_key(Modifiers::ALT, Key::ArrowRight) || i.pointer.button_pressed(PointerButton::Extra2),
+            )
+        });
+        if back {
+            self.go_back();
+        } else if forward {
+            self.go_forward();
+        }
         self.top_bar(ui);
         if self.db.is_none() || self.loading.is_some() {
             egui::CentralPanel::default().show(ui, |ui| {
@@ -478,10 +627,17 @@ impl eframe::App for App {
                     ui.add_space(120.0);
                     if self.loading.is_some() {
                         ui.spinner();
-                        ui.label("Reading the game files...");
+                        ui.label("Reading the game files. This takes a few seconds");
                     } else {
                         ui.heading("Point me at your Baldur's Gate 3 folder");
-                        ui.label("Paste its path at the top right, or drop the folder here. It's the one with Data and bin inside.");
+                        ui.label("Paste its path, or drop the folder here. It's the one with Data and bin inside.");
+                        ui.add_space(10.0);
+                        let edit = ui.add(egui::TextEdit::singleline(&mut self.path).hint_text(r"D:\...\Baldurs Gate 3").desired_width(460.0).margin(egui::vec2(8.0, 6.0)));
+                        let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        ui.add_space(6.0);
+                        if ui.add_enabled(!self.path.trim().is_empty(), egui::Button::new(RichText::new("Open").size(16.0)).min_size(egui::vec2(110.0, 32.0))).clicked() || (enter && !self.path.trim().is_empty()) {
+                            self.load(&ctx);
+                        }
                     }
                 });
             });
@@ -490,6 +646,7 @@ impl eframe::App for App {
         // taken out so pages can read it while they change the rest of the app
         let db = self.db.take().expect("checked above");
         self.pages(ui, &db);
+        self.remember(&db);
         self.db = Some(db);
     }
 }
