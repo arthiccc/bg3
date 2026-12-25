@@ -2160,9 +2160,12 @@ impl App {
         if !timers.is_empty() {
             flow.part(ui, |ui| {
                 heading(ui, "On a timer");
-                for (_, quest, t) in timers {
+                for (_, quest, t, checked) in timers {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(format!("• {t}"));
+                        if !checked {
+                            ui.label(RichText::new(advice::WIKI).size(12.5).color(DIM));
+                        }
                         if let Some(x) = q.quest(quest).map(|i| &q.quests[i])
                             && ui.link(RichText::new(&x.title).size(12.5)).clicked()
                         {
@@ -2170,7 +2173,6 @@ impl App {
                         }
                     });
                 }
-                ui.label(RichText::new("Timers are from bg3.wiki").size(12.5).color(DIM));
             });
         }
         let extras: Vec<_> = q.extras.iter().filter(|e| e.act == *act && e.region == *area).collect();

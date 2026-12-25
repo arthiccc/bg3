@@ -1,4 +1,4 @@
-## [⬇ download bg3.exe](https://github.com/arthiccc/bg3/releases/download/0.13.1/bg3.exe)
+## [⬇ download bg3.exe](https://github.com/arthiccc/bg3/releases/download/0.13.2/bg3.exe)
 
 bg3 items, spells, enemies, quests, people, maps and builds. offline. reads ur own game files. free, open source, no account.
 
@@ -10,18 +10,24 @@ bg3 items, spells, enemies, quests, people, maps and builds. offline. reads ur o
 
 **needs:** windows + baldur's gate 3 on the same pc. it never writes to the game folder.
 
-![the easy to miss list for act 3, and the same warning on florrick's quest](https://raw.githubusercontent.com/arthiccc/bg3/main/docs/0.13.1.gif)
+![a warning on a quest, and one that's marked as wiki only](https://raw.githubusercontent.com/arthiccc/bg3/main/docs/0.13.2.gif)
 
-## new in 0.13.1
+## new in 0.13.2
 
-**"don't miss it" warnings for acts 2 and 3.** things that go wrong if u rest or travel at the wrong time. act 1 already had them
+**every "don't miss it" warning got checked against the game's own scripts.** 32 of 42 are in there. the other 10 come from [bg3.wiki](https://bg3.wiki) only, and the app says so next to them
 
-- **act 2:** the moonrise prisoners, rolan, halsin's portal, the point of no return..
-- **act 3:** florrick's execution, the iron throne, the wine festival, the newspaper..
+corrected:
+- **rugan and olly:** they're lost if the whole party leaves the risen road. going to camp counts
+- **waukeen's rest:** walking away from the inn is enough, not just resting or fast travel
+- **mirkon:** leaving the grove kills him too
+- **karlach:** she only leaves if u promised to deal w/ the paladins and didn't
+- **thulla:** the boat to grymforge counts as one of her three rests
+- **florrick in act 2:** she leaves once u've been in moonrise, not after a long rest
+- **halsin's portal:** go by the timer on screen, and don't run from the fight
+- **dolly thrice:** kar'niss is the danger, not act 3
+- **devella:** removed. she just moves to the basilisk gate
 
-they're in the orange box on a quest, and all together under **quests > easy to miss**. from [bg3.wiki](https://bg3.wiki), and the ones w/ numbers or journal entries in the game files got checked there too
-
-pages filling the window w/ less scrolling came in [0.13.0](https://github.com/arthiccc/bg3/releases/tag/0.13.0).
+the act 2 and 3 warnings came in [0.13.1](https://github.com/arthiccc/bg3/releases/tag/0.13.1).
 
 ## good to know
 

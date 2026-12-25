@@ -265,14 +265,19 @@ impl App {
             line(ui);
             self.quest_buttons(ui, db, x, &spots);
 
-            let timers: Vec<&str> = advice::TIMERS.iter().filter(|t| t.1 == id).map(|t| t.2).collect();
+            let timers: Vec<(&str, bool)> = advice::TIMERS.iter().filter(|t| t.1 == id).map(|t| (t.2, t.3)).collect();
             if !timers.is_empty() || !lost.is_empty() {
                 ui.add_space(8.0);
                 egui::Frame::new().fill(Color32::from_rgb(52, 36, 20)).stroke(Stroke::new(1.0, Color32::from_rgb(150, 104, 44))).corner_radius(4.0).inner_margin(8.0).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(RichText::new("Don't miss it").strong().color(WARN));
-                    for t in &timers {
-                        ui.horizontal_wrapped(|ui| self.rich(ui, db, q, t, Some(n), |t| t));
+                    for (t, checked) in &timers {
+                        ui.horizontal_wrapped(|ui| {
+                            self.rich(ui, db, q, t, Some(n), |t| t);
+                            if !checked {
+                                ui.label(RichText::new(advice::WIKI).size(12.5).color(DIM));
+                            }
+                        });
                     }
                     if timers.is_empty() {
                         ui.label("Closes for good when you leave the act or the story moves on");

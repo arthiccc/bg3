@@ -55,7 +55,7 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust). built w
 - some items have no source in the files. those are given in a conversation or never used, and the page says so
 - recommended endings for act 2 and 3. those quests show everything else already
 - some quest endings don't show what sets them off, cuz the scripts do it in a way the app can't follow. a choice can also list things that only happen if u did something earlier
-- the timers are from [bg3.wiki](https://bg3.wiki/wiki/Time-sensitive_activities), not the game files
+- the "don't miss it" warnings are checked against the game's scripts. the 10 that aren't in there come from [bg3.wiki](https://bg3.wiki/wiki/Time-sensitive_activities) and say so
 - some creatures only have an internal name
 - the build maths counts dice, bonuses and class rules, not item effects that are only written as text. what's in and out is listed on the page
 - an enemy's final AC. it shows the value in the files, before dex and gear
