@@ -152,7 +152,7 @@ impl App {
                 // long text wraps at a readable width
                 ui.set_max_width(ui.available_width().min(if self.f.tab == Tab::Compare { f32::INFINITY } else { 860.0 }));
                 // a quest has it next to its other buttons
-                if self.f.tab != Tab::Quests || self.f.view != View::Quests {
+                if self.f.tab != Tab::Quests || !matches!(self.f.view, View::Quests | View::People) {
                     self.pin_corner(ui, db);
                 }
                 match self.f.tab {
@@ -304,9 +304,11 @@ impl App {
                 combo(ui, "map act", "Any act", &mut self.f.act, acts);
             }
             Tab::Quests => {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
                     ui.selectable_value(&mut self.open.view, View::Quests, "Quests");
                     ui.selectable_value(&mut self.open.view, View::Talks, "Conversations");
+                    ui.selectable_value(&mut self.open.view, View::People, "People");
                     ui.selectable_value(&mut self.open.view, View::Missable, "Easy to miss");
                 });
                 ui.horizontal(|ui| {
@@ -486,6 +488,12 @@ impl App {
                         .filter(|(_, t)| act(t.act) && (f.who.is_empty() || t.choices.iter().any(|c| c.good.approval.iter().chain(&c.bad.approval).any(|a| a.0 == f.who))))
                         .filter_map(|(n, t)| Some((score(&t.title, &t.id, n)?, n)))
                         .collect(),
+                    View::People => {
+                        let mut v: Vec<(u32, usize)> = z.people.iter().enumerate().filter(|(_, p)| f.act.is_empty() || p.act == f.act || p.folk.act == f.act).filter_map(|(n, p)| Some((score(&p.name, "", n)?, n))).collect();
+                        // who you travel with first, then whoever has the most to say
+                        v.sort_by_key(|x| (!z.people[x.1].companion, std::cmp::Reverse(z.people[x.1].lines)));
+                        v
+                    }
                     View::Missable => z
                         .areas()
                         .iter()
@@ -640,6 +648,11 @@ impl App {
                                 sub = short(t.opening(), 48);
                                 (t.title.as_str(), "", act(t.act), plain, self.open.talk == n)
                             }
+                            View::People => {
+                                let p = &q.people[n];
+                                sub = [p.folk.title.as_str(), &p.folk.race, &p.class].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
+                                (p.name.as_str(), "", if p.companion { "Companion".into() } else { act(p.act) }, if p.companion { GOLD } else { plain }, self.open.person.as_ref() == Some(&p.name))
+                            }
                             View::Missable => (if areas[n].1.is_empty() { "Elsewhere" } else { areas[n].1.as_str() }, "", act(areas[n].0), plain, self.open.area == n),
                         }
                     }
@@ -698,6 +711,7 @@ impl App {
                 Tab::Quests => match self.f.view {
                     View::Quests => self.open.quest = db.quests.as_ref().map(|q| q.quests[n].id.clone()),
                     View::Talks => self.open.talk = n,
+                    View::People => self.open.person = db.quests.as_ref().map(|q| q.people[n].name.clone()),
                     View::Missable => self.open.area = n,
                 },
                 Tab::Essentials => self.open.essentials = n,
@@ -722,6 +736,7 @@ impl App {
             Tab::Quests => match self.f.view {
                 View::Quests => db.quests.as_ref().is_some_and(|q| o.quest.as_ref() == Some(&q.quests[n].id)),
                 View::Talks => o.talk == n,
+                View::People => db.quests.as_ref().is_some_and(|q| o.person.as_ref() == Some(&q.people[n].name)),
                 View::Missable => o.area == n,
             },
             Tab::Compare | Tab::Home => false,
@@ -1696,6 +1711,7 @@ impl App {
         match self.f.view {
             View::Quests => self.quest_page(ui, db, q),
             View::Talks => self.talk_page(ui, q),
+            View::People => self.person_page(ui, db, q),
             View::Missable => self.missable_page(ui, db, q),
         }
     }
@@ -1724,7 +1740,7 @@ impl App {
         }
     }
 
-    fn said(&mut self, ui: &mut Ui, s: &quests::Said, most: usize) {
+    fn said(&mut self, ui: &mut Ui, q: &Quests, s: &quests::Said, most: usize) {
         let playing = self.voice.as_ref().and_then(|v| v.now()).is_some_and(|n| n == s.line.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
@@ -1734,7 +1750,7 @@ impl App {
                 }
             }
             let who = if s.who.is_empty() { "They" } else { &s.who };
-            ui.label(RichText::new(format!("{who}:")).strong().color(GOLD));
+            self.person_link(ui, q, who, RichText::new(format!("{who}:")).strong().color(GOLD));
             let mut text = RichText::new(short(&s.text, most));
             if s.who == "Narrator" {
                 text = text.italics();
@@ -1838,7 +1854,7 @@ impl App {
                         continue;
                     }
                     match part.scene.last() {
-                        Some(line) => self.said(ui, line, 160),
+                        Some(line) => self.said(ui, q, line, 160),
                         None if !part.from.is_empty() => {
                             ui.label(RichText::new(format!("After you say \"{}\"", short(&part.from[part.from.len() - 1], 90))).color(DIM));
                         }
@@ -1876,7 +1892,7 @@ impl App {
     pub fn step(&mut self, ui: &mut Ui, db: &Db, q: &Quests, at: (usize, usize), best: bool) {
         let s = &q.quests[at.0].steps[at.1];
         ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
+        let row = ui.horizontal_wrapped(|ui| {
             if best {
                 ui.label(RichText::new("Best").strong().color(GOOD));
             }
@@ -1884,9 +1900,10 @@ impl App {
             if s.xp.is_some() {
                 ui.label(RichText::new(paid(s.xp)).size(12.5).color(GOLD));
             }
-        })
-        .response
-        .on_hover_text(if s.note.is_empty() { &s.id } else { &s.note });
+        });
+        if !s.note.is_empty() {
+            row.response.on_hover_text(&s.note);
+        }
         ui.indent(("step", at), |ui| {
             self.rewards(ui, db, &s.rewards);
             self.ways(ui, q, at);
@@ -1896,7 +1913,7 @@ impl App {
     /// What an answer leads to. `number` gives the shown number of a part.
     fn outcome(&mut self, ui: &mut Ui, q: &Quests, o: &Outcome, number: &dyn Fn(usize) -> Option<usize>) {
         for line in &o.replies {
-            self.said(ui, line, usize::MAX);
+            self.said(ui, q, line, usize::MAX);
         }
         if !o.approval.is_empty() {
             ui.horizontal_wrapped(|ui| {
@@ -1953,6 +1970,13 @@ impl App {
         let seek = self.seek.as_ref().map(|s| s.0.clone()).unwrap_or_default();
         let sought = |c: &quests::Choice| !seek.is_empty() && (format!("You: {}", c.say) == seek || c.good.replies.iter().chain(&c.bad.replies).any(|s| s.shown() == seek));
         let part_sought = |p: &quests::Part| !seek.is_empty() && (p.scene.iter().any(|s| s.shown() == seek) || t.choices[p.first..p.first + p.len].iter().any(sought));
+        let mut who: Vec<usize> = q.people.iter().enumerate().filter(|(_, p)| p.talks.contains(&n)).map(|x| x.0).collect();
+        who.sort_by_key(|x| (q.people[*x].companion, std::cmp::Reverse(q.people[*x].lines)));
+        who.truncate(8);
+        if !who.is_empty() {
+            ui.add_space(6.0);
+            self.people_row(ui, q, &who);
+        }
         let matters = |p: &quests::Part| t.choices[p.first..p.first + p.len].iter().any(|c| c.good.matters() || c.bad.matters());
         let shown: Vec<usize> = (0..t.parts.len()).filter(|p| t.parts[*p].len > 0 && (self.every_answer || matters(&t.parts[*p]) || part_sought(&t.parts[*p]))).collect();
         let number = |p: usize| shown.iter().position(|x| *x == p).map(|x| x + 1);
@@ -1977,7 +2001,7 @@ impl App {
                 ui.label(RichText::new(format!("You get here by saying {more}{}", way.join(", then "))).size(12.5).color(DIM));
             }
             for line in &part.scene {
-                self.said(ui, line, usize::MAX);
+                self.said(ui, q, line, usize::MAX);
             }
             ui.add_space(4.0);
             for (i, c) in all.iter().enumerate() {

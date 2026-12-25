@@ -25,6 +25,7 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust). built w
 - **maps:** the game's own maps and pins, w/ waypoints, quest markers, traders, magic items and people. drag, zoom, point at an item to see what it does, click a pin to see what's there. locations on item and quest pages open the map at that spot
 - **quests:** laid out like the game's journal, w/ objectives, a map button and a completed list. every ending w/ its xp and rewards, and which line gets u there. what to aim for in most act 1 quests, w/ the reason. step by step w/ who to talk to, where, and what to answer. endings stay hidden till u click
 - **conversations:** read them in order, w/ who says what, every answer, what it changes, who likes it and by how much, and what happens if u pass or fail the roll
+- **people:** everyone who talks, w/ their portrait, title, race, where they are and which quests they're in. who they have to do with is shown by what they say about each other in the game, nothing made up. point at any name to see who it is. lines from later acts stay hidden
 - **voice lines:** play any recorded line next to its text, or a whole part in a row. english only, straight from ur install
 - **easy to miss:** things on a timer, and the bonus xp stuff the journal never tells u about
 - **essentials:** what to always carry and how many, what not to sell, and a shopping list per act w/ which trader has it. tick stuff off as u get it. point at an item to see what it does

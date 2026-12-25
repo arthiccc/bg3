@@ -161,12 +161,18 @@ pub struct Quests {
     pub scripts: HashMap<String, Vec<usize>>,
     pub warnings: Vec<String>,
     /// to search quests, conversations and areas by what's in them
-    pub index: [Arc<Index>; 3],
+    pub index: [Arc<Index>; 4],
+    pub people: Vec<crate::people::Character>,
 }
 
 impl Quests {
     pub fn make_index(&mut self) {
-        let mut x = [Index::default(), Index::default(), Index::default()];
+        let mut x = [Index::default(), Index::default(), Index::default(), Index::default()];
+        for (n, p) in self.people.iter().enumerate() {
+            for t in [&p.name, &p.folk.title, &p.folk.race, &p.class, &p.about, &p.folk.area] {
+                x[3].add(n, t);
+            }
+        }
         let mut had = HashSet::new();
         for (n, q) in self.quests.iter().enumerate() {
             x[0].add(n, &q.title);
@@ -204,6 +210,9 @@ impl Quests {
     pub fn lines(&self) -> HashSet<String> {
         let replies = self.talks.iter().flat_map(|t| &t.choices).flat_map(|c| c.good.replies.iter().chain(&c.bad.replies));
         self.talks.iter().flat_map(|t| &t.parts).flat_map(|p| &p.scene).chain(replies).map(|s| s.line.0.clone()).collect()
+    }
+    pub fn person(&self, name: &str) -> Option<usize> {
+        self.people.iter().position(|p| p.name == name)
     }
     pub fn quest(&self, id: &str) -> Option<usize> {
         self.quests.iter().position(|q| q.id == id)

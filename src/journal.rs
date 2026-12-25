@@ -20,6 +20,7 @@ pub enum Part {
     Best,
     Endings,
     Talks,
+    People,
 }
 
 enum Row {
@@ -232,6 +233,9 @@ impl App {
         let mut talks: Vec<usize> = (0..x.steps.len()).filter_map(|s| q.paths.get(&(n, s))).flatten().map(|p| p.0).collect();
         talks.sort();
         talks.dedup();
+        // who it's about, before companions who are there for everything
+        let mut who: Vec<usize> = q.people.iter().enumerate().filter(|(_, p)| p.quests.contains(&n)).map(|x| x.0).collect();
+        who.sort_by_key(|x| (q.people[*x].companion, std::cmp::Reverse(q.people[*x].lines)));
         let mut spots: Vec<(usize, &str, [f32; 2])> = vec![];
         for (m, map) in db.places.iter().flat_map(|p| p.maps.iter().enumerate()) {
             for (text, _, at) in map.quests.iter().filter(|x| x.1 == id && !x.0.is_empty() && !x.0.contains("%%%")) {
@@ -282,6 +286,9 @@ impl App {
                 if !talks.is_empty() {
                     parts.push((Part::Talks, format!("Conversations ({})", talks.len())));
                 }
+                if !who.is_empty() {
+                    parts.push((Part::People, format!("People ({})", who.len())));
+                }
                 for (p, name) in parts {
                     if ui.add(egui::Button::selectable(self.quest_part.1 == p, RichText::new(name).size(15.0)).min_size(vec2(100.0, 28.0))).clicked() {
                         self.quest_part.1 = p;
@@ -319,6 +326,11 @@ impl App {
                             self.step(ui, db, q, (n, *i), false);
                         }
                     }
+                }
+                Part::People => {
+                    ui.label(RichText::new("Point at someone to see who they are, click to read more").color(DIM));
+                    ui.add_space(6.0);
+                    self.people_row(ui, q, &who);
                 }
                 Part::Talks => {
                     ui.label(RichText::new("What you say in these decides how it goes").color(DIM));

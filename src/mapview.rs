@@ -342,6 +342,11 @@ impl App {
                 let m = &v.marks[first];
                 match item(first) {
                     Some(i) => self.item_card(ui, db, i),
+                    None if let Goes::Creature(_, name) = &m.goes
+                        && let Some((q, n)) = db.quests.as_ref().and_then(|q| Some((q, q.person(name)?))) =>
+                    {
+                        self.person_card(ui, q, &q.people[n]);
+                    }
                     None => {
                         ui.label(RichText::new(&m.name).size(15.0).strong().color(m.color));
                     }
@@ -484,6 +489,7 @@ impl App {
                 self.stock(&who);
             }
             Some(Goes::Quest(id)) => self.visit(Tab::Quests, |o| (o.view, o.quest) = (View::Quests, Some(id))),
+            Some(Goes::Creature(_, name)) if db.quests.as_ref().is_some_and(|q| q.person(&name).is_some()) => self.visit(Tab::Quests, |o| (o.view, o.person) = (View::People, Some(name))),
             Some(Goes::Creature(id, name)) => self.visit(Tab::Creatures, |o| o.creature = Some((id, name))),
             _ => {}
         }

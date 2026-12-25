@@ -14,6 +14,7 @@ mod mapview;
 mod minmax;
 mod pages;
 mod pak;
+mod people;
 mod places;
 mod quests;
 mod search;
@@ -73,6 +74,7 @@ enum View {
     Quests,
     Talks,
     Missable,
+    People,
 }
 
 impl Tab {
@@ -156,6 +158,7 @@ struct Open {
     view: View,
     quest: Option<String>,
     talk: usize,
+    person: Option<String>,
     map: usize,
     /// where on the map to point at
     spot: Option<(i32, i32)>,
@@ -175,6 +178,7 @@ enum Part {
     Places(Places),
     Quests(Box<Quests>),
     Voice(Result<Voice, String>),
+    Faces(people::Faces),
 }
 
 struct App {
@@ -228,6 +232,7 @@ struct App {
     plan: levelup::Plan,
     map: Option<mapview::MapView>,
     voice: Option<Voice>,
+    faces: Option<people::Faces>,
     /// why there are no recordings
     no_voice: Option<String>,
     volume: f32,
@@ -323,6 +328,7 @@ impl App {
             plan: Default::default(),
             map: None,
             voice: None,
+            faces: None,
             no_voice: None,
             volume: cc.storage.and_then(|s| s.get_string("volume")).and_then(|v| v.parse().ok()).unwrap_or(0.8_f32).clamp(0.0, 1.0),
             every_answer: false,
@@ -346,6 +352,7 @@ impl App {
         self.loading = Some(rx);
         self.finding = None;
         self.map = None;
+        self.faces = None;
         self.index.clear();
         self.hits = Default::default();
         self.made = None;
@@ -386,6 +393,7 @@ impl App {
                     self.found = None;
                     self.f.quests = true;
                 }
+                Ok(Part::Faces(f)) => self.faces = Some(f),
                 Ok(Part::Places(p)) => {
                     if self.open.map == 0
                         && let Some(n) = home::main_map(&p, self.act)
@@ -441,7 +449,10 @@ impl App {
                     };
                     ctx.request_repaint();
                     let mut q = quests::load(&rest.paks, &common, &ids, &rest.tables, &rest.names);
+                    q.people = people::build(&q, &rest.folk, &common);
                     q.make_index();
+                    tx.send(Ok(Part::Faces(people::Faces::open(db::data_folder(&path).unwrap_or_default())))).ok();
+                    ctx.request_repaint();
                     let used = q.lines();
                     tx.send(Ok(Part::Quests(Box::new(q)))).ok();
                     ctx.request_repaint();
@@ -479,6 +490,7 @@ impl App {
             }
             Tab::Feats => self.open.feat = id.parse().unwrap_or(0),
             Tab::Quests => match id.split_once(':') {
+                Some(("person", n)) => (self.open.view, self.open.person) = (View::People, Some(n.into())),
                 Some(("talk", n)) => (self.open.view, self.open.talk) = (View::Talks, n.parse().unwrap_or(0)),
                 Some((_, n)) => (self.open.view, self.open.area) = (View::Missable, n.parse().unwrap_or(0)),
                 None => self.open.quest = Some(id.into()),

@@ -70,6 +70,11 @@ pub fn describe(db: &Db, r: &Rules, key: &str) -> Option<Card> {
             let t = db.quests.as_ref()?.talks.iter().find(|t| t.id == id)?;
             card(&t.title, "", join("Conversation", t.act), PLAIN)
         }
+        "People" => {
+            let q = db.quests.as_ref()?;
+            let p = &q.people[q.person(id)?];
+            card(&p.name, "", join("Person", if p.companion { "Companion" } else { p.act }), PLAIN)
+        }
         "Missable" => {
             let (act, area) = id.split_once('/')?;
             card(if area.is_empty() { "Elsewhere" } else { area }, "", join("Easy to miss", act), PLAIN)
@@ -149,7 +154,7 @@ pub fn find(db: &Db, r: &Rules, query: &str, texts: &[(Tab, View, Arc<Index>)], 
         add(&f.name, 2, &|| format!("Feats/{}", f.name));
     }
     for b in BUILDS.iter() {
-        add(b.who, 0, &|| format!("Builds/{}", b.who));
+        add(b.who, 1, &|| format!("Builds/{}", b.who));
     }
     for n in 0..essentials::pages() {
         let name = essentials::page(n).0;
@@ -158,6 +163,9 @@ pub fn find(db: &Db, r: &Rules, query: &str, texts: &[(Tab, View, Arc<Index>)], 
     if let Some(q) = &db.quests {
         for x in q.quests.iter().filter(|x| !x.title.is_empty() && !x.id.starts_with("HIDDEN") && !x.steps.is_empty()) {
             add(&x.title, 1, &|| format!("Quests/{}", x.id));
+        }
+        for p in &q.people {
+            add(&p.name, 0, &|| format!("People/{}", p.name));
         }
         for t in &q.talks {
             add(&t.title, 5, &|| format!("Talks/{}", t.id));
@@ -174,7 +182,7 @@ pub fn find(db: &Db, r: &Rules, query: &str, texts: &[(Tab, View, Arc<Index>)], 
             add(&t.who, 2, &|| format!("Traders/{}", t.who));
         }
     }
-    for c in r.creatures.iter().filter(|c| !c.unnamed) {
+    for c in r.creatures.iter().filter(|c| !c.unnamed && db.quests.as_ref().is_none_or(|q| q.person(&c.name).is_none())) {
         add(&c.name, 6, &|| format!("Creatures/{}/{}", c.id, c.name));
     }
     // guesses at typos only when no name fits properly
@@ -209,6 +217,7 @@ fn key_of(db: &Db, r: &Rules, tab: Tab, view: View, n: usize) -> Option<String> 
         (Tab::Feats, _) => format!("Feats/{}", db.feats.get(n)?.name),
         (Tab::Quests, View::Quests) => format!("Quests/{}", db.quests.as_ref()?.quests.get(n).filter(|x| !x.title.is_empty() && !x.id.starts_with("HIDDEN") && !x.steps.is_empty())?.id),
         (Tab::Quests, View::Talks) => format!("Talks/{}", db.quests.as_ref()?.talks.get(n)?.id),
+        (Tab::Quests, View::People) => format!("People/{}", db.quests.as_ref()?.people.get(n)?.name),
         (Tab::Quests, View::Missable) => db.quests.as_ref()?.areas().get(n).map(|a| format!("Missable/{}/{}", a.0, a.1))?,
         _ => return None,
     })
@@ -239,6 +248,7 @@ impl App {
                 match o.view {
                     View::Quests => format!("Quests/{}", o.quest.as_ref()?),
                     View::Talks => format!("Talks/{}", q.talks.get(o.talk)?.id),
+                    View::People => format!("People/{}", o.person.as_ref()?),
                     View::Missable => q.areas().get(o.area).map(|a| format!("Missable/{}/{}", a.0, a.1))?,
                 }
             }
@@ -270,6 +280,7 @@ impl App {
                 self.visit(Tab::Essentials, |o| o.essentials = n);
             }
             "Quests" => self.visit(Tab::Quests, |o| (o.view, o.quest) = (View::Quests, Some(id.into()))),
+            "People" => self.visit(Tab::Quests, |o| (o.view, o.person) = (View::People, Some(id.into()))),
             "Talks" => {
                 let Some(n) = db.quests.as_ref().and_then(|q| q.talks.iter().position(|t| t.id == id)) else { return };
                 self.visit(Tab::Quests, |o| (o.view, o.talk) = (View::Talks, n));
@@ -332,7 +343,7 @@ impl App {
 
     fn texts(&mut self, db: &Db) -> Vec<(Tab, View, Arc<Index>)> {
         let r = db.rules(self.f.honour);
-        [(Tab::Quests, View::Quests), (Tab::Quests, View::Missable), (Tab::Items, View::Quests), (Tab::Spells, View::Quests), (Tab::Feats, View::Quests), (Tab::Quests, View::Talks)]
+        [(Tab::Quests, View::Quests), (Tab::Quests, View::People), (Tab::Quests, View::Missable), (Tab::Items, View::Quests), (Tab::Spells, View::Quests), (Tab::Feats, View::Quests), (Tab::Quests, View::Talks)]
             .into_iter()
             .filter_map(|(t, v)| Some((t, v, self.index(db, r, t, v)?)))
             .collect()

@@ -35,6 +35,9 @@ pub struct Template {
     pub kind: String,
     parent: String,
     pub level: String,
+    /// "Master of the House"
+    pub title: String,
+    pub race: String,
     loot: Loot,
     /// ids of the statuses and spells it's used for
     pub uses: Vec<String>,
@@ -321,6 +324,15 @@ impl Source<'_> {
 }
 
 /// Shared by both rulesets.
+pub struct Origin {
+    pub name: String,
+    pub text: String,
+    pub race: String,
+    pub class: String,
+    pub background: String,
+    pub icon: String,
+}
+
 pub struct Common {
     pub texts: HashMap<String, String>,
     pub maps: LevelMaps,
@@ -331,6 +343,10 @@ pub struct Common {
     by_stats: HashMap<String, Vec<String>>,
     /// guid -> text, for "additional damage per level" lines
     extra: HashMap<String, String>,
+    /// race guid -> name
+    pub races: HashMap<String, String>,
+    /// the characters you can play as
+    pub origins: Vec<Origin>,
     /// spell -> classes
     taught: HashMap<String, Vec<(String, u32)>>,
 }
@@ -433,6 +449,8 @@ impl Db {
                         kind: g("Type"),
                         parent: g("ParentTemplateId"),
                         level: g("LevelOverride"),
+                        title: g("Title"),
+                        race: g("Race"),
                         uses: uses.remove(&i).unwrap_or_default(),
                         breaks: breaks.remove(&i).unwrap_or_default(),
                         loot: Loot { equipment: g("Equipment"), ..loot.remove(&i).unwrap_or_default() },
@@ -455,7 +473,33 @@ impl Db {
             }
         }
 
-        let mut common = Common { texts, maps, templates, sublevels, by_stats, extra, taught: HashMap::new() };
+        let named = |src: &mut Source, folder: &str, id: &str| -> HashMap<String, String> { src.table(folder, id, "UUID").iter().map(|n| (n.get("UUID").to_string(), lookup(&texts, n.get("DisplayName")).to_string())).collect() };
+        // "Humanoid" and the like say nothing about anyone
+        let mut races = named(&mut src, "Races/", "Race");
+        races.retain(|_, n| !matches!(n.as_str(), "" | "Humanoid"));
+        let (classes, backgrounds) = (named(&mut src, "ClassDescriptions/", "ClassDescription"), named(&mut src, "Backgrounds/", "Background"));
+        let mut origins: Vec<Origin> = vec![];
+        for n in src.table("Origins/", "Origin", "UUID").iter().filter(|n| n.get("IsHenchman") != "true" && n.get("IsHenchman") != "1" && !n.get("GlobalTemplate").is_empty()) {
+            let of = |m: &HashMap<String, String>, k: &str| m.get(n.get(k)).cloned().unwrap_or_default();
+            origins.push(Origin {
+                name: lookup(&texts, n.get("DisplayName")).to_string(),
+                text: lookup(&texts, n.get("Description")).to_string(),
+                race: of(&races, "RaceUUID"),
+                class: of(&classes, "ClassUUID"),
+                background: of(&backgrounds, "BackgroundUUID"),
+                icon: String::new(),
+            });
+            let mut at = n.get("GlobalTemplate");
+            while let Some(t) = templates.get(at) {
+                if !t.icon.is_empty() {
+                    origins.last_mut().expect("just added").icon.clone_from(&t.icon);
+                    break;
+                }
+                at = &t.parent;
+            }
+        }
+
+        let mut common = Common { texts, maps, templates, sublevels, by_stats, extra, races, origins, taught: HashMap::new() };
         let (classes, feats) = progressions(&mut src, &mut common);
 
         let mut build = |honour: bool| rules(src.stats(honour), &common);

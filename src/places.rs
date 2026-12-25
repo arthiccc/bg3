@@ -254,10 +254,26 @@ impl Drops {
 
 /// What reading the quests needs afterwards.
 pub struct Rest {
+    /// everyone with a name, by it
+    pub folk: HashMap<String, Folk>,
     pub paks: Paks,
     pub tables: Tables,
     /// by character guid
     pub names: HashMap<String, Person>,
+}
+
+/// What the level files say about someone.
+#[derive(Clone, Default)]
+pub struct Folk {
+    pub stats: String,
+    pub icon: String,
+    pub level: String,
+    pub title: String,
+    pub race: String,
+    pub area: String,
+    pub act: &'static str,
+    pub map: Option<u16>,
+    pub at: Option<(i32, i32)>,
 }
 
 /// Someone placed in the world.
@@ -474,6 +490,8 @@ struct Object {
     stats: String,
     icon: String,
     level: String,
+    called: String,
+    race: String,
     global: bool,
     pose: Option<Pose>,
     loot: Loot,
@@ -499,6 +517,8 @@ fn objects(nodes: &[Node]) -> Vec<Object> {
                 stats: g("Stats"),
                 icon: g("Icon"),
                 level: g("LevelOverride"),
+                called: g("Title"),
+                race: g("Race"),
                 global: n.get("IsGlobal") == "1",
                 loot: Loot { equipment: g("Equipment"), ..Default::default() },
                 extents: floats(n.get("Extents")),
@@ -791,6 +811,7 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
 
     let mut used: HashSet<String> = HashSet::new();
     let mut memo = HashMap::new();
+    let mut folk: HashMap<String, Folk> = HashMap::new();
     let mut everyone: HashMap<String, (String, u32)> = HashMap::new();
     let mut owners: Vec<(u32, String)> = vec![]; // place, who a script gives it to
     let mut done: HashSet<(String, String)> = HashSet::new();
@@ -924,6 +945,35 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
                         let stats = if o.stats.is_empty() { c.field(&o.template, |t| &t.stats) } else { o.stats.clone() };
                         let at = add(&mut out, How::World, "");
                         everyone.insert(o.guid.clone(), (who.clone(), at));
+                        if !who.is_empty() {
+                            let own = |own: &str, f: fn(&crate::db::Template) -> &String| if own.is_empty() { c.field(&o.template, f) } else { own.to_string() };
+                            let race = c.races.get(&own(&o.race, |t| &t.race)).cloned().unwrap_or_default();
+                            let new = Folk {
+                                stats: stats.clone(),
+                                icon: own(&o.icon, |t| &t.icon),
+                                level: own(&o.level, |t| &t.level),
+                                title: c.say(&own(&o.called, |t| &t.title), ""),
+                                race,
+                                area: base.area.clone(),
+                                act: base.act,
+                                map: base.map,
+                                at: base.at.filter(|_| base.map.is_some()),
+                            };
+                            let level = |l: &str| l.parse::<i32>().unwrap_or(0);
+                            // the first one standing somewhere counts, the rest fill in what it lacks
+                            let f = folk.entry(who.clone()).or_default();
+                            if f.area.is_empty() && !new.area.is_empty() {
+                                (f.area, f.act, f.map, f.at) = (new.area, new.act, new.map, new.at);
+                            }
+                            if level(&new.level) > level(&f.level) {
+                                f.level = new.level;
+                            }
+                            for (a, b) in [(&mut f.stats, new.stats), (&mut f.icon, new.icon), (&mut f.title, new.title), (&mut f.race, new.race)] {
+                                if a.is_empty() {
+                                    *a = b;
+                                }
+                            }
+                        }
                         if !who.is_empty() && !stats.is_empty() {
                             let pick = |own: &str, f: fn(&crate::db::Template) -> &String| if own.is_empty() { c.field(&o.template, f) } else { own.to_string() };
                             out.people.entry(stats).or_default().push((who.clone(), pick(&o.icon, |t| &t.icon), pick(&o.level, |t| &t.level), at));
@@ -1067,7 +1117,7 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
             (g, Person { name, area: if there { p.area.clone() } else { String::new() }, map: p.map.filter(|_| there), at: p.at.filter(|_| there) })
         })
         .collect();
-    Ok((out, Rest { paks, tables, names }))
+    Ok((out, Rest { folk, paks, tables, names }))
 }
 
 fn put(out: &mut Places, drops: &Drops, place: u32) {
