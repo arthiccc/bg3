@@ -2,6 +2,8 @@
 
 # bg3
 
+[![download for windows](https://img.shields.io/badge/%E2%AC%87%20download%20for%20windows-ff9f2e?style=for-the-badge)](https://github.com/arthiccc/bg3/releases/latest/download/bg3.exe)
+
 one exe, no install. needs bg3 on the same pc.
 
 [![build](https://github.com/arthiccc/bg3/actions/workflows/build.yml/badge.svg)](https://github.com/arthiccc/bg3/actions/workflows/build.yml)
@@ -23,9 +25,9 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust). built w
 - **classes:** what all 12 classes and their subclasses get, level by level. feats too
 - **enemies:** hp on every difficulty, resistances, immunities, features
 - **maps:** the game's own maps and pins, w/ waypoints, quest markers, traders, magic items and people. drag, zoom, point at an item to see what it does, click a pin to see what's there. locations on item and quest pages open the map at that spot
-- **quests:** laid out like the game's journal, w/ objectives, a map button and a completed list. every ending w/ its xp and rewards, and which line gets u there. what to aim for in most act 1 quests, w/ the reason. step by step w/ who to talk to, where, and what to answer. endings stay hidden till u click
+- **quests:** laid out like the game's journal, w/ objectives, a map button and a completed list. every ending w/ its xp and rewards, and which line gets u there. what to aim for in most act 1 quests, w/ the reason. step by step w/ who to talk to, where, and what to answer. names of people, places, items and creatures in the text are links: places open the map right there endings stay hidden till u click
 - **conversations:** read them in order, w/ who says what, every answer, what it changes, who likes it and by how much, and what happens if u pass or fail the roll
-- **people:** everyone who talks, w/ their portrait, title, race, where they are and which quests they're in. who they have to do with is shown by what they say about each other in the game, nothing made up. point at any name to see who it is. lines from later acts stay hidden
+- **people:** everyone who talks, w/ their portrait, title, race, where they are and which quests they're in. how they're related (father, old friend, patron..) comes w/ the line from the game that says so. point at any name to see who it is. lines from later acts stay hidden
 - **voice lines:** play any recorded line next to its text, or a whole part in a row. english only, straight from ur install
 - **easy to miss:** things on a timer, and the bonus xp stuff the journal never tells u about
 - **essentials:** what to always carry and how many, what not to sell, and a shopping list per act w/ which trader has it. tick stuff off as u get it. point at an item to see what it does
@@ -61,7 +63,13 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust). built w
 
 ## run it
 
-open the exe. windows may say it "protected your pc" cuz the exe isn't signed: click **more info**, then **run anyway**.
+**1.** [download bg3.exe](https://github.com/arthiccc/bg3/releases/latest/download/bg3.exe) and put it anywhere
+
+**2.** open it. windows may say it "protected your pc" cuz the exe isn't signed: click **more info**, then **run anyway**
+
+**3.** pick the act ur in
+
+what changed in each version is on the [releases page](https://github.com/arthiccc/bg3/releases). want the newest build before it's released? sign in to github, open the latest green run in [actions](https://github.com/arthiccc/bg3/actions/workflows/build.yml), and grab `bg3-windows` at the bottom.
 
 if it doesn't find the game by itself, paste the folder's path or drop the folder on the window. it's the one w/ `Data` and `bin` inside.
 

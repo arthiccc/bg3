@@ -1710,7 +1710,7 @@ impl App {
         };
         match self.f.view {
             View::Quests => self.quest_page(ui, db, q),
-            View::Talks => self.talk_page(ui, q),
+            View::Talks => self.talk_page(ui, db, q),
             View::People => self.person_page(ui, db, q),
             View::Missable => self.missable_page(ui, db, q),
         }
@@ -1740,7 +1740,7 @@ impl App {
         }
     }
 
-    fn said(&mut self, ui: &mut Ui, q: &Quests, s: &quests::Said, most: usize) {
+    fn said(&mut self, ui: &mut Ui, db: &Db, q: &Quests, s: &quests::Said, most: usize) {
         let playing = self.voice.as_ref().and_then(|v| v.now()).is_some_and(|n| n == s.line.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
@@ -1751,14 +1751,14 @@ impl App {
             }
             let who = if s.who.is_empty() { "They" } else { &s.who };
             self.person_link(ui, q, who, RichText::new(format!("{who}:")).strong().color(GOLD));
-            let mut text = RichText::new(short(&s.text, most));
-            if s.who == "Narrator" {
-                text = text.italics();
-            }
             let hit = self.seek.as_ref().is_some_and(|x| x.0 == s.shown());
-            let label = ui.label(if playing { text.color(Color32::from_rgb(255, 226, 160)) } else if hit { text.background_color(FOUND) } else { text });
-            if hit {
-                self.found_line(&label);
+            let look = |t: RichText| {
+                let t = if s.who == "Narrator" { t.italics() } else { t };
+                if playing { t.background_color(Color32::from_rgb(70, 52, 24)) } else if hit { t.background_color(FOUND) } else { t }
+            };
+            let label = self.rich(ui, db, q, &short(&s.text, most), None, look);
+            if let Some(l) = label.filter(|_| hit) {
+                self.found_line(&l);
             }
         });
     }
@@ -1820,12 +1820,13 @@ impl App {
     }
 
     /// The conversations that lead to a step, and what to say in them.
-    fn ways(&mut self, ui: &mut Ui, q: &Quests, at: (usize, usize)) {
+    fn ways(&mut self, ui: &mut Ui, db: &Db, q: &Quests, at: (usize, usize)) {
         let all = q.paths.get(&at).map_or(&[][..], |v| v);
         let s = &q.quests[at.0].steps[at.1];
         if all.is_empty() {
             if !s.causes.is_empty() {
-                ui.label(RichText::new(format!("Happens when: {}", s.causes.iter().take(3).cloned().collect::<Vec<_>>().join("; "))).size(12.5).color(DIM));
+                let text = format!("Happens when: {}", s.causes.iter().take(3).cloned().collect::<Vec<_>>().join("; "));
+                ui.horizontal_wrapped(|ui| self.rich(ui, db, q, &text, Some(at.0), |t| t.size(12.5).color(DIM)));
             }
             return;
         }
@@ -1854,7 +1855,7 @@ impl App {
                         continue;
                     }
                     match part.scene.last() {
-                        Some(line) => self.said(ui, q, line, 160),
+                        Some(line) => self.said(ui, db, q, line, 160),
                         None if !part.from.is_empty() => {
                             ui.label(RichText::new(format!("After you say \"{}\"", short(&part.from[part.from.len() - 1], 90))).color(DIM));
                         }
@@ -1896,7 +1897,9 @@ impl App {
             if best {
                 ui.label(RichText::new("Best").strong().color(GOOD));
             }
-            ui.label(RichText::new(if s.text.is_empty() { &s.note } else { &s.text }).color(if best { Color32::WHITE } else { Color32::from_gray(212) }));
+            let color = if best { Color32::WHITE } else { Color32::from_gray(212) };
+            self.rich(ui, db, q, if s.text.is_empty() { &s.note } else { &s.text }, Some(at.0), |t| t.color(color));
+            ui.add_space(8.0);
             if s.xp.is_some() {
                 ui.label(RichText::new(paid(s.xp)).size(12.5).color(GOLD));
             }
@@ -1906,14 +1909,14 @@ impl App {
         }
         ui.indent(("step", at), |ui| {
             self.rewards(ui, db, &s.rewards);
-            self.ways(ui, q, at);
+            self.ways(ui, db, q, at);
         });
     }
 
     /// What an answer leads to. `number` gives the shown number of a part.
-    fn outcome(&mut self, ui: &mut Ui, q: &Quests, o: &Outcome, number: &dyn Fn(usize) -> Option<usize>) {
+    fn outcome(&mut self, ui: &mut Ui, db: &Db, q: &Quests, o: &Outcome, number: &dyn Fn(usize) -> Option<usize>) {
         for line in &o.replies {
-            self.said(ui, q, line, usize::MAX);
+            self.said(ui, db, q, line, usize::MAX);
         }
         if !o.approval.is_empty() {
             ui.horizontal_wrapped(|ui| {
@@ -1937,7 +1940,7 @@ impl App {
                         self.visit(Tab::Quests, |o| (o.view, o.quest) = (View::Quests, Some(x.id.clone())));
                     }
                 }
-                ui.label(RichText::new(text).size(12.5));
+                self.rich(ui, db, q, text, Some(*a), |t| t.size(12.5));
             });
         }
         match o.next {
@@ -1952,7 +1955,7 @@ impl App {
         }
     }
 
-    fn talk_page(&mut self, ui: &mut Ui, q: &Quests) {
+    fn talk_page(&mut self, ui: &mut Ui, db: &Db, q: &Quests) {
         let n = self.open.talk;
         let Some(t) = q.talks.get(n) else { return };
         ui.add_space(8.0);
@@ -2001,7 +2004,7 @@ impl App {
                 ui.label(RichText::new(format!("You get here by saying {more}{}", way.join(", then "))).size(12.5).color(DIM));
             }
             for line in &part.scene {
-                self.said(ui, q, line, usize::MAX);
+                self.said(ui, db, q, line, usize::MAX);
             }
             ui.add_space(4.0);
             for (i, c) in all.iter().enumerate() {
@@ -2034,11 +2037,11 @@ impl App {
                     }
                     if c.roll.is_some() {
                         ui.label(RichText::new("If you pass").size(12.5).color(GOOD));
-                        ui.indent("pass", |ui| self.outcome(ui, q, &c.good, &number));
+                        ui.indent("pass", |ui| self.outcome(ui, db, q, &c.good, &number));
                         ui.label(RichText::new("If you fail").size(12.5).color(BAD));
-                        ui.indent("fail", |ui| self.outcome(ui, q, &c.bad, &number));
+                        ui.indent("fail", |ui| self.outcome(ui, db, q, &c.bad, &number));
                     } else {
-                        self.outcome(ui, q, &c.good, &number);
+                        self.outcome(ui, db, q, &c.good, &number);
                     }
                 });
             }
@@ -2089,7 +2092,7 @@ impl App {
                 }
                 ui.indent(("extra", e.at), |ui| {
                     self.rewards(ui, db, &e.rewards);
-                    self.ways(ui, q, e.at);
+                    self.ways(ui, db, q, e.at);
                 });
             }
         }

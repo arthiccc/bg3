@@ -51,6 +51,33 @@ pub struct Said {
     pub line: crate::voice::Line,
 }
 
+/// A developer's note about a flag, as something to read. Empty when it only
+/// means something to them.
+fn tidy(s: &str) -> String {
+    let mut s = s.trim();
+    // "When: ... What: ..." is a note about the note
+    if let Some(i) = s.find(" What:") {
+        s = s[..i].trim();
+    }
+    loop {
+        let low = s.to_lowercase();
+        let cut = ["flag set when", "flag is set when", "set when", "set if", "set once", "when:", "when ", "if ", "checks whether", "checks if", "state that tracks that", "tracks that", "tracks whether", "true if", "true when", "fires when", "triggered when"]
+            .iter()
+            .find(|p| low.starts_with(**p));
+        match cut {
+            Some(p) => s = s[p.len()..].trim_start_matches([':', ',', ' ']),
+            None => break,
+        }
+    }
+    let s = s.trim_end_matches(['.', ' ', ',']);
+    if s.is_empty() || s.contains('_') || s.to_lowercase().starts_with("for a quest") || s.to_lowercase().starts_with("story checks") {
+        return String::new();
+    }
+    // "learning about the helm from Lae'zel" and "the player sees" read best as they are, in lower case
+    let first = s.split(' ').next().unwrap_or_default().to_lowercase();
+    if ["the", "a", "an", "all", "player", "players", "party", "we", "you", "one", "learning"].contains(&first.as_str()) { format!("{first}{}", &s[first.len()..]) } else { s.to_string() }
+}
+
 impl Said {
     /// "Volo: You there!"
     pub fn shown(&self) -> String {
@@ -163,9 +190,13 @@ pub struct Quests {
     /// to search quests, conversations and areas by what's in them
     pub index: [Arc<Index>; 4],
     pub people: Vec<crate::people::Character>,
+    pub names: crate::people::Names,
 }
 
 impl Quests {
+    pub fn find_people(&mut self, folk: &HashMap<String, crate::places::Folk>, c: &Common) {
+        (self.people, self.names) = crate::people::build(self, folk, c);
+    }
     pub fn make_index(&mut self) {
         let mut x = [Index::default(), Index::default(), Index::default(), Index::default()];
         for (n, p) in self.people.iter().enumerate() {
@@ -487,7 +518,7 @@ pub fn load(paks: &Paks, c: &Common, known_items: &HashSet<String>, tables: &Tab
     let mut means: HashMap<String, String> = HashMap::new();
     for (k, g, name) in caused {
         let text = means.entry(g.clone()).or_insert_with(|| flag_files.get(&g).and_then(|f| nodes(f).iter().find_map(|n| meaning(n.get("Name"), n.get("Description")))).unwrap_or_default());
-        let text = if text.is_empty() { name } else { text.clone() };
+        let text = tidy(if text.is_empty() { &name } else { text });
         let causes = &mut out.quests[k.0].steps[k.1].causes;
         if !text.is_empty() && !causes.contains(&text) {
             causes.push(text);
@@ -1036,6 +1067,14 @@ fn walk(lines: &HashMap<String, Line>, from: &Line, k: &Known, out: &mut Outcome
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notes_read_well() {
+        assert_eq!(tidy("Set when learning about the helm from Lae'zel"), "learning about the helm from Lae'zel");
+        assert_eq!(tidy("When: players skipped Danthelon's Axe and moved to Lower City. What: situation cleared"), "players skipped Danthelon's Axe and moved to Lower City");
+        assert_eq!(tidy("Players buy the necklace from S_LOW_Elfsong_Exterior_Patron_001"), "");
+        assert_eq!(tidy("Sarevok is dead"), "Sarevok is dead");
+    }
 
     #[test]
     fn names() {

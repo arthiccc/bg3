@@ -2,6 +2,7 @@
 //! game files.
 
 mod advice;
+mod bonds;
 mod builds;
 mod calc;
 mod db;
@@ -10,6 +11,7 @@ mod fuzzy;
 mod home;
 mod journal;
 mod levelup;
+mod links;
 mod mapview;
 mod minmax;
 mod pages;
@@ -233,6 +235,8 @@ struct App {
     map: Option<mapview::MapView>,
     voice: Option<Voice>,
     faces: Option<people::Faces>,
+    /// what can be clicked inside texts
+    links: Option<links::Links>,
     /// why there are no recordings
     no_voice: Option<String>,
     volume: f32,
@@ -329,6 +333,7 @@ impl App {
             map: None,
             voice: None,
             faces: None,
+            links: None,
             no_voice: None,
             volume: cc.storage.and_then(|s| s.get_string("volume")).and_then(|v| v.parse().ok()).unwrap_or(0.8_f32).clamp(0.0, 1.0),
             every_answer: false,
@@ -353,6 +358,7 @@ impl App {
         self.finding = None;
         self.map = None;
         self.faces = None;
+        self.links = None;
         self.index.clear();
         self.hits = Default::default();
         self.made = None;
@@ -449,7 +455,7 @@ impl App {
                     };
                     ctx.request_repaint();
                     let mut q = quests::load(&rest.paks, &common, &ids, &rest.tables, &rest.names);
-                    q.people = people::build(&q, &rest.folk, &common);
+                    q.find_people(&rest.folk, &common);
                     q.make_index();
                     tx.send(Ok(Part::Faces(people::Faces::open(db::data_folder(&path).unwrap_or_default())))).ok();
                     ctx.request_repaint();

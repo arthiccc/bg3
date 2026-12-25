@@ -5,9 +5,13 @@ use eframe::egui::{self, Color32, FontId, Key, Modifiers, RichText, Sense, Shape
 
 use crate::db::Db;
 use crate::levelup::{EDGE, line};
+use crate::links::markers;
 use crate::pages::{SEVERAL, heading};
 use crate::quests::{Quest, Quests, Step};
 use crate::{App, DIM, GOLD, GOOD, Tab, advice};
+
+/// (name, map, where)
+type Spot = (String, usize, (i32, i32));
 
 const DONE: &str = "Completed";
 const PAPER: Color32 = Color32::from_rgb(24, 20, 19);
@@ -236,14 +240,7 @@ impl App {
         // who it's about, before companions who are there for everything
         let mut who: Vec<usize> = q.people.iter().enumerate().filter(|(_, p)| p.quests.contains(&n)).map(|x| x.0).collect();
         who.sort_by_key(|x| (q.people[*x].companion, std::cmp::Reverse(q.people[*x].lines)));
-        let mut spots: Vec<(usize, &str, [f32; 2])> = vec![];
-        for (m, map) in db.places.iter().flat_map(|p| p.maps.iter().enumerate()) {
-            for (text, _, at) in map.quests.iter().filter(|x| x.1 == id && !x.0.is_empty() && !x.0.contains("%%%")) {
-                if !spots.iter().any(|s| s.1 == text) {
-                    spots.push((m, text, *at));
-                }
-            }
-        }
+        let spots = markers(db, id);
 
         egui::Frame::new().fill(PAPER).stroke(Stroke::new(1.0, EDGE)).corner_radius(6.0).inner_margin(18.0).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -267,7 +264,7 @@ impl App {
                     ui.set_width(ui.available_width());
                     ui.label(RichText::new("Don't miss it").strong().color(WARN));
                     for t in &timers {
-                        ui.label(*t);
+                        ui.horizontal_wrapped(|ui| self.rich(ui, db, q, t, Some(n), |t| t));
                     }
                     if timers.is_empty() {
                         ui.label("Closes for good when you leave the act or the story moves on");
@@ -297,22 +294,24 @@ impl App {
             });
             line(ui);
             match self.quest_part.1 {
-                Part::Journal => self.objective_list(ui, db, q, n, &along),
+                Part::Journal => self.objective_list(ui, db, q, n, &along, &spots),
                 Part::Best => {
                     let Some(a) = tip else { return };
                     for s in a.best.iter().filter_map(|b| x.steps.iter().find(|s| s.id == *b)) {
-                        ui.label(RichText::new(&s.text).size(15.0).strong().color(GOOD));
+                        ui.horizontal_wrapped(|ui| self.rich(ui, db, q, &s.text, Some(n), |t| t.size(15.0).strong().color(GOOD)));
                     }
-                    ui.label(a.why);
+                    ui.horizontal_wrapped(|ui| self.rich(ui, db, q, a.why, Some(n), |t| t));
                     if !a.how.is_empty() {
                         heading(ui, "How to get it");
                     }
                     for h in a.how {
-                        bullet(ui, h);
+                        bullet(ui, |ui| {
+                            ui.horizontal_wrapped(|ui| self.rich(ui, db, q, h, Some(n), |t| t));
+                        });
                     }
                     if !a.other.is_empty() {
                         heading(ui, "The other way");
-                        ui.label(a.other);
+                        ui.horizontal_wrapped(|ui| self.rich(ui, db, q, a.other, Some(n), |t| t));
                     }
                 }
                 Part::Endings => {
@@ -347,30 +346,30 @@ impl App {
         Self::id_line(ui, id);
     }
 
-    fn quest_buttons(&mut self, ui: &mut Ui, db: &Db, x: &Quest, spots: &[(usize, &str, [f32; 2])]) {
+    fn quest_buttons(&mut self, ui: &mut Ui, db: &Db, x: &Quest, spots: &[Spot]) {
         ui.horizontal(|ui| {
             let size = vec2(130.0, 30.0);
             let mut to = None;
             match spots {
                 [] => {}
                 [one] => {
-                    if ui.add(egui::Button::new(RichText::new("Show on map").size(14.0)).min_size(size)).on_hover_text(one.1).clicked() {
-                        to = Some(*one);
+                    if ui.add(egui::Button::new(RichText::new("Show on map").size(14.0)).min_size(size)).on_hover_text(&one.0).clicked() {
+                        to = Some(one);
                     }
                 }
                 all => {
                     egui::containers::menu::MenuButton::from_button(egui::Button::new(RichText::new(format!("Show on map ({})", all.len())).size(14.0)).min_size(size)).ui(ui, |ui| {
                         for s in all {
-                            let map = db.places.as_ref().map_or("", |p| p.maps[s.0].name.as_str());
-                            if ui.button(format!("{}  ·  {map}", s.1)).clicked() {
-                                to = Some(*s);
+                            let map = db.places.as_ref().map_or("", |p| p.maps[s.1].name.as_str());
+                            if ui.button(format!("{}  ·  {map}", s.0)).clicked() {
+                                to = Some(s);
                             }
                         }
                     });
                 }
             }
-            if let Some((m, _, at)) = to {
-                self.visit(Tab::Maps, |o| (o.map, o.spot) = (m, Some((at[0] as i32, at[1] as i32))));
+            if let Some((_, m, at)) = to {
+                self.visit(Tab::Maps, |o| (o.map, o.spot) = (*m, Some(*at)));
             }
             let done = self.done.contains(&x.id);
             if ui.add(egui::Button::new(RichText::new(if done { "Completed" } else { "Mark as completed" }).size(14.0).color(if done { GOOD } else { Color32::from_gray(225) })).min_size(size)).on_hover_text("Moves it to Completed at the bottom of the list. Only in this app, it doesn't touch your save").clicked() {
@@ -382,7 +381,7 @@ impl App {
         });
     }
 
-    fn objective_list(&mut self, ui: &mut Ui, db: &Db, q: &Quests, n: usize, along: &[usize]) {
+    fn objective_list(&mut self, ui: &mut Ui, db: &Db, q: &Quests, n: usize, along: &[usize], spots: &[Spot]) {
         let x = &q.quests[n];
         let all = objectives(x, along);
         if all.is_empty() {
@@ -398,6 +397,19 @@ impl App {
             let title = if goal.is_empty() { "The story goes on" } else { goal.trim_end_matches('.') };
             let head = RichText::new(format!(" {title}")).size(15.0).color(if goal.is_empty() { DIM } else { Color32::from_gray(230) });
             egui::CollapsingHeader::new(head).id_salt(("goal", &x.id, i, self.spoilers)).default_open(self.spoilers || (i == 0 && !goal.is_empty())).icon(mark).show(ui, |ui| {
+                // where this one is, when its words name one of the markers
+                let words: String = std::iter::once(goal.as_str()).chain(steps.iter().map(|s| x.steps[*s].text.as_str())).collect::<Vec<_>>().join(" ").to_lowercase();
+                let here: Vec<&Spot> = spots.iter().filter(|s| words.contains(s.0.to_lowercase().trim_start_matches("the "))).collect();
+                if !here.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("On the map:").size(12.5).color(DIM));
+                        for s in here {
+                            if ui.link(RichText::new(&s.0).size(12.5).color(Color32::from_rgb(130, 200, 190))).clicked() {
+                                self.visit(Tab::Maps, |o| (o.map, o.spot) = (s.1, Some(s.2)));
+                            }
+                        }
+                    });
+                }
                 for (k, s) in steps.iter().enumerate() {
                     if k > 0 {
                         ui.label(RichText::new("or").color(DIM));
@@ -425,10 +437,10 @@ fn mark(ui: &mut Ui, open: f32, r: &egui::Response) {
     ui.painter().add(diamond(r.rect.center(), 5.5, GOLD.gamma_multiply(open), edge));
 }
 
-fn bullet(ui: &mut Ui, text: &str) {
+fn bullet(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     ui.horizontal_top(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(14.0, 16.0), Sense::hover());
         ui.painter().add(diamond(r.center() + vec2(0.0, 1.0), 3.0, GOLD, GOLD));
-        ui.vertical(|ui| ui.label(text));
+        ui.vertical(body);
     });
 }

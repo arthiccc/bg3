@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, Align2, Color32, FontId, Rect, RichText, Sense, Stroke, StrokeKind, TextureHandle, Ui, pos2, vec2};
 
+use crate::bonds::BONDS;
 use crate::builds::BUILDS;
 use crate::db::{Common, Db, MODULES};
 use crate::levelup::{EDGE, line};
@@ -15,10 +16,11 @@ use crate::pages::{SEVERAL, heading};
 use crate::pak::Paks;
 use crate::places::Folk;
 use crate::quests::{ACTS, Quests, Said, Talk};
-use crate::{App, DIM, GOLD, Tab, View, texture};
+use crate::{App, DIM, GOLD, GOOD, Tab, View, texture};
 
 /// Words in a name that say nothing about who it is.
-const TITLES: [&str; 44] = [
+const TITLES: [&str; 48] = [
+    "Steel", "Watcher", "Flaming", "Fist",
     "Lord", "Lady", "Duke", "Grand", "Elder", "Counsellor", "Disciple", "General", "Mystic", "Sentinel", "Youth", "Auntie", "Dream", "Master", "Captain", "Sister", "Brother", "Father", "Mother", "Guard", "The", "Nightwarden", "Gauntlet", "Kith'rak",
     "Priestess", "Apprentice", "Merchant", "Commander", "Archdruid", "Sergeant", "Inquisitor", "Ghustil", "Dead", "True", "Soul", "High", "Quartermaster", "Scout", "Goblin", "Strange", "Young", "Old", "Doctor", "Sir",
 ];
@@ -39,6 +41,8 @@ pub struct Quote {
     pub about: String,
     pub text: String,
     pub talk: usize,
+    /// when you can hear it at the earliest
+    pub act: &'static str,
     worth: i32,
 }
 
@@ -47,6 +51,9 @@ pub struct Tie {
     /// how many conversations both are in
     pub together: usize,
     pub quote: Option<Quote>,
+    /// "father", for the ones that are known, and from which act on
+    pub how: &'static str,
+    pub act: &'static str,
     worth: i32,
 }
 
@@ -105,11 +112,35 @@ fn worth(text: &str, name: &str) -> i32 {
     n - if text.ends_with('?') { 2 } else { 0 }
 }
 
+/// The last of these acts. A camp conversation counts as act 1 in the files, but
+/// not if it's about someone from act 2. "" is any time.
+fn latest(acts: &[&'static str]) -> &'static str {
+    if acts[0].is_empty() {
+        return "";
+    }
+    acts.iter().copied().filter(|a| !a.is_empty()).max_by_key(|a| act_order(a)).unwrap_or("")
+}
+
 pub fn act_order(act: &str) -> usize {
     if act.is_empty() { usize::MAX } else { ACTS.iter().position(|a| *a == act).unwrap_or(usize::MAX) }
 }
 
-pub fn build(q: &Quests, folk: &HashMap<String, Folk>, c: &Common) -> Vec<Character> {
+/// A word that means one person, and whether it's an ordinary word too, like
+/// Hope. Those count only inside a sentence.
+pub type Names = HashMap<String, (usize, bool)>;
+
+fn names(q: &Quests, all: &[Character]) -> Names {
+    let mut owners: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, x) in all.iter().enumerate() {
+        for w in x.name.split(' ').filter(|w| w.chars().count() > 2 && w.starts_with(char::is_uppercase) && !TITLES.contains(w)) {
+            owners.entry(w).or_default().push(i);
+        }
+    }
+    let lower: HashSet<&str> = q.talks.iter().flat_map(said).flat_map(|s| words(&s.text)).map(|w| w.0).filter(|w| w.starts_with(char::is_lowercase)).collect();
+    owners.into_iter().filter(|(_, o)| o.len() == 1).map(|(w, o)| (w.to_string(), (o[0], lower.contains(w.to_lowercase().as_str())))).collect()
+}
+
+pub fn build(q: &Quests, folk: &HashMap<String, Folk>, c: &Common) -> (Vec<Character>, Names) {
     let mut all: Vec<Character> = vec![];
     let mut at: HashMap<String, usize> = HashMap::new();
     for (n, t) in q.talks.iter().enumerate() {
@@ -137,24 +168,12 @@ pub fn build(q: &Quests, folk: &HashMap<String, Folk>, c: &Common) -> Vec<Charac
             }
         }
         x.companion = BUILDS.iter().any(|b| x.name.ends_with(b.who));
-        x.act = x.talks.iter().map(|t| q.talks[*t].act).filter(|a| !a.is_empty()).min_by_key(|a| act_order(a)).unwrap_or("");
+        // where they stand says more than their talks: camp counts as act 1
+        x.act = Some(x.folk.act).filter(|a| !a.is_empty()).unwrap_or_else(|| x.talks.iter().map(|t| q.talks[*t].act).filter(|a| !a.is_empty()).min_by_key(|a| act_order(a)).unwrap_or(""));
     }
 
-    // which words mean which person
-    let mut owners: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (i, x) in all.iter().enumerate() {
-        for w in x.name.split(' ').filter(|w| w.chars().count() > 2 && w.starts_with(char::is_uppercase) && !TITLES.contains(w)) {
-            owners.entry(w).or_default().push(i);
-        }
-    }
-    // "Hope" and "Hope": a name that's also a word counts only inside a sentence
-    let mut plain: HashSet<&str> = HashSet::new();
-    let lower: HashSet<&str> = q.talks.iter().flat_map(said).flat_map(|s| words(&s.text)).map(|w| w.0).filter(|w| w.starts_with(char::is_lowercase)).collect();
-    for w in owners.keys() {
-        if lower.contains(w.to_lowercase().as_str()) {
-            plain.insert(w);
-        }
-    }
+    let names = names(q, &all);
+    let owner = |w: &str, first: bool| names.get(w).filter(|n| !(first && n.1)).map(|n| n.0);
     let mut quotes: Vec<Vec<Quote>> = all.iter().map(|_| vec![]).collect();
     let mut had: HashSet<(usize, &str)> = HashSet::new();
     for (n, t) in q.talks.iter().enumerate() {
@@ -163,10 +182,9 @@ pub fn build(q: &Quests, folk: &HashMap<String, Folk>, c: &Common) -> Vec<Charac
             let mut before = "";
             for (w, first) in words(&s.text) {
                 let of = std::mem::replace(&mut before, w) == "of";
-                let Some(own) = owners.get(w).filter(|o| o.len() == 1 && !((first || of) && plain.contains(w))) else { continue };
-                let i = own[0];
+                let Some(i) = owner(w, first || of) else { continue };
                 if all[i].name != s.who && had.insert((i, &s.text)) {
-                    quotes[i].push(Quote { who: s.who.clone(), about: all[i].name.clone(), text: s.text.clone(), talk: n, worth: worth(&s.text, w) });
+                    quotes[i].push(Quote { who: s.who.clone(), about: all[i].name.clone(), text: s.text.clone(), talk: n, act: latest(&[t.act, all[at[&s.who]].folk.act, all[i].folk.act]), worth: worth(&s.text, w) });
                 }
             }
         }
@@ -186,8 +204,8 @@ pub fn build(q: &Quests, folk: &HashMap<String, Folk>, c: &Common) -> Vec<Charac
     for (n, x) in q.quests.iter().enumerate() {
         for text in x.steps.iter().map(|s| &s.text).chain([&x.title]) {
             for (w, first) in words(text) {
-                if let Some(o) = owners.get(w).filter(|o| o.len() == 1 && !(first && plain.contains(w))) {
-                    involved[o[0]].push(n);
+                if let Some(i) = owner(w, first) {
+                    involved[i].push(n);
                 }
             }
         }
@@ -222,7 +240,18 @@ pub fn build(q: &Quests, folk: &HashMap<String, Folk>, c: &Common) -> Vec<Charac
             }
         }
     }
-    let pairs: HashSet<(usize, usize)> = together.keys().chain(best.keys()).copied().collect();
+    // for the ones that are known, the line that says so
+    for x in BONDS {
+        let Some((a, b)) = at.get(x.a).copied().zip(at.get(x.b).copied()) else { continue };
+        let found = q.talks.iter().enumerate().find_map(|(n, t)| said(t).find(|s| s.text.contains(x.proof) && at.contains_key(&s.who)).map(|s| (n, s)));
+        if let Some((n, s)) = found {
+            let about = if s.who == x.a { x.b } else if s.who == x.b { x.a } else { x.a };
+            let quote = Quote { who: s.who.clone(), about: about.into(), text: s.text.clone(), talk: n, act: x.act, worth: 40 };
+            best.insert((a.min(b), a.max(b)), (quote, 1));
+        }
+    }
+    let known = BONDS.iter().filter_map(|x| at.get(x.a).copied().zip(at.get(x.b).copied())).map(|(a, b)| (a.min(b), a.max(b)));
+    let pairs: HashSet<(usize, usize)> = known.chain(together.keys().chain(best.keys()).copied()).collect();
     let mut ties: Vec<Vec<Tie>> = all.iter().map(|_| vec![]).collect();
     for (a, b) in pairs {
         let n = together.get(&(a, b)).copied().unwrap_or(0);
@@ -232,15 +261,20 @@ pub fn build(q: &Quests, folk: &HashMap<String, Folk>, c: &Common) -> Vec<Charac
         if all[a].companion != all[b].companion {
             w -= 14;
         }
+        let known = BONDS.iter().find(|x| (x.a == all[a].name && x.b == all[b].name) || (x.b == all[a].name && x.a == all[b].name));
+        if known.is_some() {
+            w += 1000;
+        }
         if w > 8 {
             for (x, y) in [(a, b), (b, a)] {
-                ties[x].push(Tie { who: y, together: n, quote: quote.map(|x| x.0.clone()), worth: w });
+                let how = known.map_or("", |k| if k.a == all[x].name { k.b_is } else { k.a_is });
+                ties[x].push(Tie { who: y, together: n, quote: quote.map(|x| x.0.clone()), how, act: known.map_or("", |k| k.act), worth: w });
             }
         }
     }
     for (i, (mut t, mut v)) in ties.into_iter().zip(quotes).enumerate() {
         t.sort_by_key(|t| (std::cmp::Reverse(t.worth), t.who));
-        t.truncate(10);
+        t.truncate(12);
         v.sort_by_key(|x| (std::cmp::Reverse(x.worth), x.talk));
         // a few from each person
         let mut had: HashMap<String, usize> = HashMap::new();
@@ -252,7 +286,7 @@ pub fn build(q: &Quests, folk: &HashMap<String, Folk>, c: &Common) -> Vec<Charac
         v.truncate(24);
         (all[i].ties, all[i].quotes) = (t, v);
     }
-    all
+    (all, names)
 }
 
 /// Faces, read one by one as they're shown.
@@ -300,6 +334,10 @@ impl App {
         self.spoilers || act_order(act) <= act_order(self.act)
     }
 
+    fn known(&self, t: &Tie) -> bool {
+        if t.how.is_empty() { t.quote.as_ref().is_none_or(|s| self.reached(s.act)) } else { self.reached(t.act) }
+    }
+
     /// Their portrait, or their first letter when the game has none.
     fn face(&self, ui: &mut Ui, x: &Character, h: f32) {
         let pic = self.faces.as_ref().and_then(|f| f.get(ui.ctx(), &x.folk.icon));
@@ -338,15 +376,23 @@ impl App {
         if !x.about.is_empty() {
             ui.label(&x.about);
         }
-        let known: Vec<&str> = x.ties.iter().filter(|t| t.quote.as_ref().is_none_or(|s| self.reached(q.talks[s.talk].act))).take(4).map(|t| q.people[t.who].name.as_str()).collect();
+        let open: Vec<&Tie> = x.ties.iter().filter(|t| self.known(t)).collect();
+        for t in open.iter().filter(|t| !t.how.is_empty()).take(5) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(RichText::new(&q.people[t.who].name).strong().color(GOLD));
+                ui.label(t.how);
+            });
+        }
+        let known: Vec<&str> = open.iter().filter(|t| t.how.is_empty()).take(4).map(|t| q.people[t.who].name.as_str()).collect();
         if !known.is_empty() {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Has to do with").color(DIM));
+                ui.label(RichText::new(if open.iter().any(|t| !t.how.is_empty()) { "Also has to do with" } else { "Has to do with" }).color(DIM));
                 ui.label(known.join(", "));
             });
         }
         if x.about.is_empty() {
-            for s in x.quotes.iter().filter(|s| self.reached(q.talks[s.talk].act)).take(2) {
+            for s in x.quotes.iter().filter(|s| self.reached(s.act)).take(2) {
                 ui.label(RichText::new(format!("\"{}\"", s.text)).italics());
                 ui.label(RichText::new(format!("{}, about {}", s.who, x.name)).small().color(DIM));
             }
@@ -392,13 +438,13 @@ impl App {
         });
     }
 
-    fn quote(&mut self, ui: &mut Ui, q: &Quests, s: &Quote) {
-        ui.label(RichText::new(format!("\"{}\"", s.text)).italics());
+    fn quote(&mut self, ui: &mut Ui, db: &Db, q: &Quests, s: &Quote) {
+        ui.horizontal_wrapped(|ui| self.rich(ui, db, q, &format!("\"{}\"", s.text), None, |t| t.italics()));
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 5.0;
             self.person_link(ui, q, &s.who, RichText::new(&s.who).size(12.5));
             ui.label(RichText::new(format!("about {}", s.about)).size(12.5).color(DIM));
-            let act = q.talks[s.talk].act;
+            let act = s.act;
             let from = if act.is_empty() { "· open the conversation".to_string() } else { format!("· {act}, open the conversation") };
             if ui.link(RichText::new(from).size(12.5).color(DIM)).clicked() {
                 self.visit(Tab::Quests, |o| (o.view, o.talk) = (View::Talks, s.talk));
@@ -451,11 +497,11 @@ impl App {
                 ui.label(&x.about);
             }
 
-            let later = |app: &App, s: &Quote| !app.reached(q.talks[s.talk].act);
-            let ties: Vec<&Tie> = x.ties.iter().filter(|t| !t.quote.as_ref().is_some_and(|s| later(self, s))).collect();
+            let later = |app: &App, s: &Quote| !app.reached(s.act);
+            let ties: Vec<&Tie> = x.ties.iter().filter(|t| self.known(t)).collect();
             let mut hidden = x.ties.len() - ties.len();
             if !ties.is_empty() {
-                heading(ui, "Who they have to do with");
+                heading(ui, "Family, friends and enemies");
                 ui.add_space(2.0);
                 for t in ties {
                     ui.horizontal_top(|ui| {
@@ -464,12 +510,16 @@ impl App {
                             ui.horizontal(|ui| {
                                 let other = &q.people[t.who];
                                 self.person_link(ui, q, &other.name, RichText::new(&other.name).size(15.0).strong().color(GOLD));
+                                if !t.how.is_empty() {
+                                    ui.label(RichText::new(t.how).size(15.0).color(GOOD));
+                                }
                                 if t.together > 0 {
                                     ui.label(RichText::new(format!("in {} conversation{} together", t.together, if t.together == 1 { "" } else { "s" })).size(12.5).color(DIM));
                                 }
                             });
-                            if let Some(s) = &t.quote {
-                                self.quote(ui, q, s);
+                            // a tie can be known before the best line about it
+                            if let Some(s) = t.quote.as_ref().filter(|s| self.reached(s.act)) {
+                                self.quote(ui, db, q, s);
                             }
                         });
                     });
@@ -483,7 +533,7 @@ impl App {
             if !open.is_empty() {
                 heading(ui, "What others say about them");
                 for s in open.iter().take(8) {
-                    self.quote(ui, q, s);
+                    self.quote(ui, db, q, s);
                     ui.add_space(4.0);
                 }
             }
@@ -544,7 +594,7 @@ mod tests {
         let (_, rest) = crate::places::load(path, &db.common, &db.normal).unwrap();
         let q = crate::quests::load(&rest.paks, &db.common, &ids, &rest.tables, &rest.names);
         let t = std::time::Instant::now();
-        let all = build(&q, &rest.folk, &db.common);
+        let all = build(&q, &rest.folk, &db.common).0;
         println!("{} people in {:?}", all.len(), t.elapsed());
         let get = |n: &str| all.iter().find(|p| p.name == n).unwrap_or_else(|| panic!("no {n}"));
         for n in ["Zevlor", "Mayrina", "Isobel", "Wulbren Bongle", "Raphael", "Astarion", "Nightwarden Minthara", "Auntie Ethel", "Volo", "Hope"] {
@@ -556,6 +606,16 @@ mod tests {
             println!("   quests {:?}", p.quests.iter().take(6).map(|n| &q.quests[*n].title).collect::<Vec<_>>());
         }
         assert!(get("Astarion").companion && !get("Astarion").about.is_empty() && get("Astarion").class == "Rogue");
+        // every bond is about people who are in the game, and really said there
+        for x in BONDS {
+            let journal = q.quests.iter().flat_map(|y| &y.steps).any(|s| s.text.contains(x.proof));
+            assert!(journal || q.talks.iter().flat_map(said).any(|s| s.text.contains(x.proof)), "nobody says {:?}", x.proof);
+            let (a, b) = (get(x.a), get(x.b));
+            assert!(a.ties.iter().any(|t| all[t.who].name == x.b && t.how == x.b_is), "{} lacks {}", x.a, x.b);
+            assert!(b.ties.iter().any(|t| all[t.who].name == x.a && t.how == x.a_is), "{} lacks {}", x.b, x.a);
+        }
+        // nothing about act 2 people passes for act 1
+        assert!(get("Isobel").quotes.iter().all(|s| act_order(s.act) >= act_order("Act 2")));
         let knows = |a: &str, b: &str| get(a).ties.iter().any(|t| all[t.who].name == b);
         assert!(knows("Wulbren Bongle", "Barcus Wroot") && knows("Isobel", "Ketheric Thorm"));
     }
