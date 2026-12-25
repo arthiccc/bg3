@@ -32,6 +32,7 @@ fn le32(b: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(b[at..at + 4].try_into().unwrap())
 }
 
+// gently removes bytes from a 100 GB file like stealing an egg from an owlbear
 fn take(f: &mut File, at: u64, n: usize) -> Result<Vec<u8>, String> {
     let size = f.metadata().map_err(|e| e.to_string())?.len();
     if at.checked_add(n as u64).is_none_or(|end| end > size) {
@@ -42,6 +43,7 @@ fn take(f: &mut File, at: u64, n: usize) -> Result<Vec<u8>, String> {
     Ok(b)
 }
 
+// WANTED: dead or alive. preferably parsed
 fn wanted(name: &str) -> bool {
     let level = |s: &str| name.ends_with(&format!("/{s}/_merged.lsf"));
     name.starts_with("Localization/English/")
@@ -125,6 +127,7 @@ impl Paks {
         self.files.contains_key(name)
     }
 
+    // the pak whispers. the pak has always whispered. LZ4 helps, a little
     pub fn read(&self, name: &str) -> Result<Vec<u8>, String> {
         let e = self.files.get(name).ok_or_else(|| format!("{name} isn't in the paks"))?;
         let path = self.path(e);

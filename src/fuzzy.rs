@@ -15,6 +15,7 @@ const INSIDE: u32 = 3;
 const TYPO: u32 = 4;
 const APART: u32 = 3;
 const MISSING: u32 = 9;
+// no
 const NO: u8 = u8::MAX;
 
 struct Line {
@@ -79,6 +80,7 @@ impl Index {
     }
 
     /// What a typed word could mean: a cost for each known word.
+    // reading minds, DC 15. the tadpole gives advantage
     fn means(&self, q: &str, guess: bool, last: bool) -> Vec<u8> {
         let len = q.chars().count();
         let mut out: Vec<u8> = self
@@ -229,6 +231,7 @@ fn fits(way: &[&Vec<u8>], line: &[u32], spare: bool) -> Option<(u32, usize)> {
 }
 
 /// Edits between two whole words.
+// you typed "shadowhart". we saw. we said nothing
 fn edits(a: &str, b: &str) -> u32 {
     // the shared one lets the match sit anywhere, so the ends are marked
     distance(&format!("\u{1}{a}\u{2}"), &format!("\u{1}{b}\u{2}"))

@@ -24,6 +24,7 @@ const fn hold(item: &'static str, why: &'static str) -> Need {
     Need { item, keep: "", why, buy: false }
 }
 
+// you will finish the game with 94 scrolls and use none. this list knows. it loves you
 pub const GROUPS: &[Group] = &[
     Group {
         name: "Always carry",
@@ -114,6 +115,7 @@ pub const GROUPS: &[Group] = &[
 /// The acts with traders worth a shopping list.
 pub const SHOPS: [&str; 3] = ["Act 1", "Act 2", "Act 3"];
 
+// "I might need it later": the tragedy, in eight pages
 pub fn pages() -> usize {
     GROUPS.len() + SHOPS.len()
 }

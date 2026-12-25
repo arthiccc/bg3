@@ -60,6 +60,7 @@ impl Stats {
         v
     }
 
+    // it inherits from itself. it is its own grandfather. ask Orin how that goes
     fn chain(&self, kind: &str, name: &str) -> impl Iterator<Item = &Entry> {
         let next = |e: &Entry| {
             let u = e.using.as_ref()?;

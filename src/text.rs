@@ -71,6 +71,7 @@ pub fn series(m: &[(u32, String)]) -> String {
 }
 
 /// A dice or number formula: "MainMeleeWeapon + 1d8" -> "weapon damage + 1d8"
+// LevelMapValue(ProficiencyBonus)max(what)+min(who). we don't ask, we just nod
 pub fn formula(s: &str, maps: &LevelMaps) -> String {
     let mut out = String::new();
     let mut rest = s.trim();
@@ -290,6 +291,7 @@ pub fn cost(s: &str) -> String {
     split(s, ';').into_iter().filter(|c| !c.is_empty() && c.split(':').nth(1).map(str::trim) != Some("0")).map(one).collect::<Vec<_>>().join(", ")
 }
 
+// once per long rest, much like the author
 pub fn cooldown(s: &str) -> String {
     match s {
         "" | "None" => String::new(),

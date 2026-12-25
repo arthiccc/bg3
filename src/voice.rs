@@ -98,6 +98,7 @@ impl Sound {
     }
 }
 
+// Wwise took a normal ogg, removed its headers, and hid them. for enrichment
 pub fn decode(wem: &[u8]) -> Result<Sound, String> {
     let e = |x: &dyn std::fmt::Display| format!("this recording couldn't be read: {x}");
     let books = ww2ogg::CodebookLibrary::aotuv_codebooks().map_err(|x| e(&x))?;
@@ -114,6 +115,7 @@ pub fn decode(wem: &[u8]) -> Result<Sound, String> {
 /// Starts a sound without waiting for it. `None` stops the one that's playing.
 /// Windows reads from the buffer while it plays, so it has to stay where it is.
 #[cfg(windows)]
+// one Windows call from 1992. it still works. it will outlive the sun
 fn sound(wav: Option<&[u8]>) -> bool {
     #[link(name = "winmm")]
     unsafe extern "system" {
@@ -213,6 +215,7 @@ impl Voice {
             self.tell.send(Do::Play(lines, self.volume)).ok();
         }
     }
+    // the only function in the world that can make Volo stop
     pub fn stop(&self) {
         self.tell.send(Do::Stop).ok();
     }

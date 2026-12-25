@@ -320,6 +320,7 @@ impl App {
     }
 
     /// Notes the open page as recently seen.
+    // remembers where you've been. doesn't judge. (it judges)
     pub fn remember(&mut self, db: &Db) {
         let here = self.here(db);
         if here == self.last {
@@ -544,6 +545,7 @@ pub fn main_map(p: &Places, act: &str) -> Option<usize> {
 }
 
 /// A wide button with a line of explanation.
+// button, but large. science has gone too far
 fn big(ui: &mut Ui, name: &str, about: &str) -> bool {
     let (rect, hit) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), egui::Sense::click());
     let w = ui.style().interact(&hit);

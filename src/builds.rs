@@ -59,6 +59,7 @@ impl Build {
     }
 }
 
+// Withers takes 100 gold per respec and has never once asked if you're okay
 pub const BUILDS: &[Build] = &[
     Build {
         who: "Lae'zel",

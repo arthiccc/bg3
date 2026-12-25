@@ -20,15 +20,101 @@ use crate::{App, DIM, GOLD, GOOD, Tab, View, texture};
 
 /// Words in a name that say nothing about who it is.
 const TITLES: [&str; 48] = [
-    "Steel", "Watcher", "Flaming", "Fist",
-    "Lord", "Lady", "Duke", "Grand", "Elder", "Counsellor", "Disciple", "General", "Mystic", "Sentinel", "Youth", "Auntie", "Dream", "Master", "Captain", "Sister", "Brother", "Father", "Mother", "Guard", "The", "Nightwarden", "Gauntlet", "Kith'rak",
-    "Priestess", "Apprentice", "Merchant", "Commander", "Archdruid", "Sergeant", "Inquisitor", "Ghustil", "Dead", "True", "Soul", "High", "Quartermaster", "Scout", "Goblin", "Strange", "Young", "Old", "Doctor", "Sir",
+    "Steel",
+    "Watcher",
+    "Flaming",
+    "Fist",
+    "Lord",
+    "Lady",
+    "Duke",
+    "Grand",
+    "Elder",
+    "Counsellor",
+    "Disciple",
+    "General",
+    "Mystic",
+    "Sentinel",
+    "Youth",
+    "Auntie",
+    "Dream",
+    "Master",
+    "Captain",
+    "Sister",
+    "Brother",
+    "Father",
+    "Mother",
+    "Guard",
+    "The",
+    "Nightwarden",
+    "Gauntlet",
+    "Kith'rak",
+    "Priestess",
+    "Apprentice",
+    "Merchant",
+    "Commander",
+    "Archdruid",
+    "Sergeant",
+    "Inquisitor",
+    "Ghustil",
+    "Dead",
+    "True",
+    "Soul",
+    "High",
+    "Quartermaster",
+    "Scout",
+    "Goblin",
+    "Strange",
+    "Young",
+    "Old",
+    "Doctor",
+    "Sir",
 ];
 
 /// Words that say how two people know each other.
+// words that mean "these two have history" (derogatory)
 const TIES: [&str; 42] = [
-    "father", "mother", "brother", "sister", "wife", "husband", "son", "daughter", "uncle", "aunt", "niece", "nephew", "grandfather", "grandmother", "parents", "child", "friend", "friends", "lover", "love", "loved", "master", "apprentice", "teacher", "mentor", "leader", "boss",
-    "partner", "servant", "family", "kin", "comrade", "ally", "enemy", "commander", "sibling", "twin", "patron", "queen", "betrothed", "protege", "rival",
+    "father",
+    "mother",
+    "brother",
+    "sister",
+    "wife",
+    "husband",
+    "son",
+    "daughter",
+    "uncle",
+    "aunt",
+    "niece",
+    "nephew",
+    "grandfather",
+    "grandmother",
+    "parents",
+    "child",
+    "friend",
+    "friends",
+    "lover",
+    "love",
+    "loved",
+    "master",
+    "apprentice",
+    "teacher",
+    "mentor",
+    "leader",
+    "boss",
+    "partner",
+    "servant",
+    "family",
+    "kin",
+    "comrade",
+    "ally",
+    "enemy",
+    "commander",
+    "sibling",
+    "twin",
+    "patron",
+    "queen",
+    "betrothed",
+    "protege",
+    "rival",
 ];
 
 /// The ones that leave no doubt.
@@ -104,7 +190,13 @@ fn worth(text: &str, name: &str) -> i32 {
     let (family, tie) = (has(&FAMILY), has(&TIES));
     let tells = [" is ", " was ", "'s a", " has ", " had ", " used to "].iter().any(|v| text.contains(&format!("{name}{v}")));
     let mut n = 0;
-    n += if family { 9 } else if tie { 5 } else { 0 };
+    n += if family {
+        9
+    } else if tie {
+        5
+    } else {
+        0
+    };
     n += if tells { 4 } else { 0 };
     n += if (45..190).contains(&text.len()) { 3 } else { 0 };
     n -= if text.len() < 25 { 5 } else { 0 };
@@ -121,6 +213,7 @@ fn latest(acts: &[&'static str]) -> &'static str {
     acts.iter().copied().filter(|a| !a.is_empty()).max_by_key(|a| act_order(a)).unwrap_or("")
 }
 
+// an empty act sorts last, like the kid nobody picked, who grew up to be a wizard
 pub fn act_order(act: &str) -> usize {
     if act.is_empty() { usize::MAX } else { ACTS.iter().position(|a| *a == act).unwrap_or(usize::MAX) }
 }
@@ -245,7 +338,13 @@ pub fn build(q: &Quests, folk: &HashMap<String, Folk>, c: &Common) -> (Vec<Chara
         let Some((a, b)) = at.get(x.a).copied().zip(at.get(x.b).copied()) else { continue };
         let found = q.talks.iter().enumerate().find_map(|(n, t)| said(t).find(|s| s.text.contains(x.proof) && at.contains_key(&s.who)).map(|s| (n, s)));
         if let Some((n, s)) = found {
-            let about = if s.who == x.a { x.b } else if s.who == x.b { x.a } else { x.a };
+            let about = if s.who == x.a {
+                x.b
+            } else if s.who == x.b {
+                x.a
+            } else {
+                x.a
+            };
             let quote = Quote { who: s.who.clone(), about: about.into(), text: s.text.clone(), talk: n, act: latest(&[x.act, q.talks[n].act]), worth: 40 };
             best.insert((a.min(b), a.max(b)), (quote, 1));
         }
@@ -330,6 +429,7 @@ impl Character {
 
 impl App {
     /// Whether something from this act can be shown without spoiling a later one.
+    // spoiler police. badge number 57
     fn reached(&self, act: &str) -> bool {
         self.spoilers || act_order(act) <= act_order(self.act)
     }
@@ -339,6 +439,7 @@ impl App {
     }
 
     /// Their portrait, or their first letter when the game has none.
+    // no portrait? you get a letter. B for Barcus. be brave, B
     fn face(&self, ui: &mut Ui, x: &Character, h: f32) {
         let pic = self.faces.as_ref().and_then(|f| f.get(ui.ctx(), &x.folk.icon));
         let ratio = pic.as_ref().map_or(0.78, |t| (t.resolution_vec2().x / t.resolution_vec2().y).clamp(0.5, 1.2));
@@ -413,34 +514,41 @@ impl App {
 
     /// People in a quest or a conversation, as a row of faces.
     pub fn people_row(&mut self, ui: &mut Ui, q: &Quests, all: &[usize]) {
-        ui.with_layout(egui::Layout::left_to_right(egui::Align::TOP).with_main_wrap(true), |ui| {
-            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-            for n in all {
-                let x = &q.people[*n];
-                let r = ui
-                    .scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
-                        egui::Frame::new().fill(Color32::from_rgb(34, 28, 26)).stroke(Stroke::new(1.0, EDGE)).corner_radius(4.0).inner_margin(6.0).show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.set_width(178.0);
-                                self.face(ui, x, 40.0);
-                                ui.vertical(|ui| {
-                                    ui.add(egui::Label::new(RichText::new(&x.name).color(GOLD)).truncate().selectable(false));
-                                    ui.add(egui::Label::new(RichText::new(x.facts()).small().color(DIM)).truncate().selectable(false));
+        // as many as fit in a row, sharing its width
+        let (gap, wide) = (8.0, ui.available_width());
+        let each = (((wide + gap) / (180.0 + gap)) as usize).clamp(1, 8);
+        let width = ((wide - gap * (each - 1) as f32) / each as f32).min(240.0);
+        for row in all.chunks(each) {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing = vec2(gap, gap);
+                for n in row {
+                    let x = &q.people[*n];
+                    let r = ui
+                        .scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
+                            egui::Frame::new().fill(Color32::from_rgb(34, 28, 26)).stroke(Stroke::new(1.0, EDGE)).corner_radius(4.0).inner_margin(6.0).show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.set_width(width - 14.0);
+                                    self.face(ui, x, 40.0);
+                                    ui.vertical(|ui| {
+                                        ui.add(egui::Label::new(RichText::new(&x.name).color(GOLD)).truncate().selectable(false));
+                                        ui.add(egui::Label::new(RichText::new(x.facts()).small().color(DIM)).truncate().selectable(false));
+                                    });
                                 });
                             });
-                        });
-                    })
-                    .response;
-                if r.on_hover_ui(|ui| self.person_card(ui, q, x)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    self.visit(Tab::Quests, |o| (o.view, o.person) = (View::People, Some(x.name.clone())));
+                        })
+                        .response;
+                    if r.on_hover_ui(|ui| self.person_card(ui, q, x)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        self.visit(Tab::Quests, |o| (o.view, o.person) = (View::People, Some(x.name.clone())));
+                    }
                 }
-            }
-        });
+            });
+            ui.add_space(gap - ui.spacing().item_spacing.y);
+        }
     }
 
     fn quote(&mut self, ui: &mut Ui, db: &Db, q: &Quests, s: &Quote) {
         ui.horizontal_wrapped(|ui| self.rich(ui, db, q, &format!("\"{}\"", s.text), None, |t| t.italics()));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 5.0;
             self.person_link(ui, q, &s.who, RichText::new(&s.who).size(12.5));
             ui.label(RichText::new(format!("about {}", s.about)).size(12.5).color(DIM));
@@ -493,21 +601,27 @@ impl App {
                 });
             });
             line(ui);
+            let mut flow = self.flow(ui, db, 400.0, 3);
             if !x.about.is_empty() {
-                ui.label(&x.about);
+                flow.part(ui, |ui| {
+                    ui.add_space(12.0);
+                    ui.label(&x.about);
+                });
             }
 
             let later = |app: &App, s: &Quote| !app.reached(s.act);
             let ties: Vec<&Tie> = x.ties.iter().filter(|t| self.known(t)).collect();
             let mut hidden = x.ties.len() - ties.len();
-            if !ties.is_empty() {
-                heading(ui, "Family, friends and enemies");
-                ui.add_space(2.0);
-                for t in ties {
+            for (n, t) in ties.into_iter().enumerate() {
+                flow.part(ui, |ui| {
+                    if n == 0 {
+                        heading(ui, "Family, friends and enemies");
+                        ui.add_space(2.0);
+                    }
                     ui.horizontal_top(|ui| {
                         self.face(ui, &q.people[t.who], 46.0);
                         ui.vertical(|ui| {
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 let other = &q.people[t.who];
                                 self.person_link(ui, q, &other.name, RichText::new(&other.name).size(15.0).strong().color(GOLD));
                                 if !t.how.is_empty() {
@@ -524,52 +638,61 @@ impl App {
                         });
                     });
                     ui.add_space(6.0);
-                }
+                });
             }
             let shown: HashSet<&str> = x.ties.iter().filter_map(|t| t.quote.as_ref()).map(|s| s.text.as_str()).collect();
             let rest: Vec<&Quote> = x.quotes.iter().filter(|s| !shown.contains(s.text.as_str())).collect();
             let (open, shut): (Vec<&Quote>, Vec<&Quote>) = rest.into_iter().partition(|s| !later(self, s));
             hidden += shut.len();
-            if !open.is_empty() {
-                heading(ui, "What others say about them");
-                for s in open.iter().take(8) {
+            for (n, s) in open.iter().take(8).enumerate() {
+                flow.part(ui, |ui| {
+                    if n == 0 {
+                        heading(ui, "What others say about them");
+                    }
                     self.quote(ui, db, q, s);
                     ui.add_space(4.0);
-                }
+                });
             }
             if hidden > 0 {
-                ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(format!("{hidden} more could spoil later acts, so they're hidden. You're in {}, set on Home.", self.act.to_lowercase())).color(DIM));
-                    if ui.link("Show spoilers").clicked() {
-                        self.spoilers = true;
-                    }
+                flow.part(ui, |ui| {
+                    ui.add_space(6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(format!("{hidden} more could spoil later acts, so they're hidden. You're in {}, set on Home.", self.act.to_lowercase())).color(DIM));
+                        if ui.link("Show spoilers").clicked() {
+                            self.spoilers = true;
+                        }
+                    });
                 });
             }
 
             if !x.quests.is_empty() {
-                heading(ui, "Quests they're part of");
-                for n in x.quests.iter().take(14) {
-                    let y = &q.quests[*n];
-                    ui.horizontal(|ui| {
-                        if ui.link(&y.title).clicked() {
-                            self.visit(Tab::Quests, |o| (o.view, o.quest) = (View::Quests, Some(y.id.clone())));
-                        }
-                        ui.label(RichText::new(if y.act.is_empty() { SEVERAL } else { y.act }).size(12.5).color(DIM));
-                    });
-                }
-            }
-            heading(ui, "Conversations");
-            for t in x.talks.iter().take(6) {
-                self.talk_link(ui, q, *t);
-            }
-            if x.talks.len() > 6 {
-                egui::CollapsingHeader::new(format!("{} more", x.talks.len() - 6)).id_salt(("talks", &x.name)).show(ui, |ui| {
-                    for t in &x.talks[6..] {
-                        self.talk_link(ui, q, *t);
+                flow.part(ui, |ui| {
+                    heading(ui, "Quests they're part of");
+                    for n in x.quests.iter().take(14) {
+                        let y = &q.quests[*n];
+                        ui.horizontal(|ui| {
+                            if ui.link(&y.title).clicked() {
+                                self.visit(Tab::Quests, |o| (o.view, o.quest) = (View::Quests, Some(y.id.clone())));
+                            }
+                            ui.label(RichText::new(if y.act.is_empty() { SEVERAL } else { y.act }).size(12.5).color(DIM));
+                        });
                     }
                 });
             }
+            flow.part(ui, |ui| {
+                heading(ui, "Conversations");
+                for t in x.talks.iter().take(6) {
+                    self.talk_link(ui, q, *t);
+                }
+                if x.talks.len() > 6 {
+                    egui::CollapsingHeader::new(format!("{} more", x.talks.len() - 6)).id_salt(("talks", &x.name)).show(ui, |ui| {
+                        for t in &x.talks[6..] {
+                            self.talk_link(ui, q, *t);
+                        }
+                    });
+                }
+            });
+            flow.finish(ui);
         });
     }
 }

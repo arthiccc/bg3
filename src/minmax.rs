@@ -128,6 +128,7 @@ pub fn damage(s: &Split, style: Style, item: Option<&Item>, score: i32, ac: i32)
 
 /// Divine Smite with the `hits` best spell slots a caster of this level has: 2d8,
 /// and 1d8 more for each slot level up to 5d8.
+// slots go in, god comes out
 fn smite(caster: usize, hits: usize) -> f64 {
     const SLOTS: [[usize; 6]; 13] = [
         [0; 6],
@@ -205,6 +206,7 @@ pub fn weapons<'a>(db: &'a Db, p: &Places, s: &Split, style: Style, score: i32, 
 }
 
 /// Every way to spend 12 levels on `from`, best three-turn fight first.
+// tries every class split there is, like a wizard at a buffet
 pub fn splits(from: &[&str], keep: (&str, u32), style: Style, item: Option<&Item>, score: i32, ac: i32) -> Vec<(Split, Damage)> {
     let at: Vec<usize> = from.iter().filter_map(|c| CLASSES.iter().position(|x| x == c)).collect();
     let keep = (CLASSES.iter().position(|x| *x == keep.0).unwrap_or(0), keep.1);
@@ -258,6 +260,7 @@ pub fn spells<'a>(db: &'a Db, class: &str, sub: &str, slot: u32) -> Vec<(&'a Spe
     v
 }
 
+// "Paladin 6 / Fighter 4 / Sorcerer 2" is not a person, it is a tax arrangement
 pub fn name(s: &Split) -> String {
     let mut v: Vec<(u32, &str)> = s.iter().zip(CLASSES).filter(|x| *x.0 > 0).map(|(n, c)| (*n, c)).collect();
     v.sort_by(|a, b| b.0.cmp(&a.0));

@@ -180,6 +180,7 @@ impl Places {
     }
 
     /// What it's made from.
+    // salt + anything = potion. alchemy is just soup with paperwork
     pub fn recipe(&self, id: &str) -> Option<&str> {
         self.items.get(id)?.iter().map(|f| &self.places[f.place as usize]).find(|p| p.how == How::Crafted).map(|p| p.who.as_str())
     }
@@ -335,6 +336,8 @@ impl Tables {
         done(&name, open, merge);
     }
 
+    // loot tables inside loot tables inside loot tables. somewhere at the bottom
+    // sits one (1) rotten apple, and it is laughing
     pub fn drops(&self, table: &str, memo: &mut HashMap<String, Arc<Drops>>, depth: u32) -> Arc<Drops> {
         if let Some(d) = memo.get(table) {
             return d.clone();
@@ -398,6 +401,7 @@ impl Tables {
 }
 
 /// (ingredients, result) of every item combination.
+// "combine ashes with ashes to get ash" thank you, very cool
 fn combos(src: &str) -> Vec<(Vec<String>, String)> {
     let (mut parts, mut out) = (vec![], vec![]);
     for line in src.lines().map(str::trim) {
@@ -442,6 +446,7 @@ struct Pose {
 
 const HERE: Pose = Pose { at: [0.0; 3], turn: [0.0, 0.0, 0.0, 1.0], scale: 1.0 };
 
+// quaternions. do not look directly at them
 fn turn(q: [f32; 4], v: V3) -> V3 {
     let [x, y, z, w] = q;
     let t = [2.0 * (y * v[2] - z * v[1]), 2.0 * (z * v[0] - x * v[2]), 2.0 * (x * v[1] - y * v[0])];

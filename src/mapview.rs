@@ -14,6 +14,7 @@ use crate::{App, DIM, GOLD, Tab, View, texture};
 
 const ART: [&str; 9] = ["ico_waypoint", "ico_trader_d", "mapSelector_custom", "ico_neutral", "ico_POI", "mapSelector_selected", "map_banner_2", "ico_waypoint_h", "map_banner"];
 /// Closer than this many pixels to the mouse counts as under it.
+// 16 pixels, or one (1) halfling
 const NEAR: f32 = 16.0;
 /// Gear gets its picture from this many pixels per metre up, and a dot below.
 const PICTURES: f32 = 5.0;
@@ -143,6 +144,7 @@ impl MapView {
         Ok(true)
     }
 
+    // gather the pins. all the pins. the map hungers
     fn collect(&mut self, db: &Db, n: usize) {
         let honour_free = &db.normal;
         let quests = db.quests.is_some();

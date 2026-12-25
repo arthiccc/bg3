@@ -12,6 +12,7 @@ pub struct Advice {
     pub other: &'static str,
 }
 
+// the best ending to every quest, from someone who has never once been the owlbear
 pub const ADVICE: &[Advice] = &[
     Advice {
         quest: "DEN_Conflict",
@@ -147,6 +148,7 @@ pub const ADVICE: &[Advice] = &[
 ];
 
 /// (region code as in `quests::region`, quest or "", what happens)
+// long resting is free, they said. nobody dies, they said
 pub const TIMERS: &[(&str, &str, &str)] = &[
     ("CRA", "", "Shadowheart: talk to her on the beach before you camp, or she goes to the grove by herself"),
     ("CRA", "CHA_LaezelRecruit", "Lae'zel frees herself after a while if you leave her caged. There's one last chance at the mountain pass"),

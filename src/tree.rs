@@ -51,6 +51,7 @@ impl<'a> Bytes<'a> {
 }
 
 /// Only what the game ships: version 5 to 7, not compressed again inside the pak.
+// XML, but it went to the Shadow-Cursed Lands and came back binary
 pub fn lsf(b: &[u8]) -> Result<Vec<Node>, String> {
     let mut b = Bytes(b);
     if b.take(4)? != b"LSOF" {
@@ -131,6 +132,7 @@ pub fn lsf(b: &[u8]) -> Result<Vec<Node>, String> {
     Ok(out)
 }
 
+// strings that end in nothing, as we all do
 fn cstr(b: &[u8]) -> String {
     String::from_utf8_lossy(b.split(|c| *c == 0).next().unwrap_or_default()).into_owned()
 }
@@ -155,6 +157,7 @@ fn value(kind: u32, b: &[u8]) -> String {
 }
 
 /// Text handle -> text.
+// every word in the game walks through here. most of them are Gale's
 pub fn loca(b: &[u8]) -> Result<HashMap<String, String>, String> {
     let mut head = Bytes(b);
     if head.take(4)? != b"LOCA" {

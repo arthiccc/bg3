@@ -8,8 +8,9 @@ use eframe::egui::{self, Color32, RichText, Ui, vec2};
 use crate::builds::{BUILDS, Build};
 use crate::calc::{self, Edge};
 use crate::db::{Class, Creature, Db, Item, Level, Rarity, Rules, Spell};
+use crate::flow::Flow;
 use crate::minmax::{self, Damage, Split, Style};
-use crate::places::{Seller, Find, How, Place, Places};
+use crate::places::{Find, How, Place, Places, Seller};
 use crate::quests::{self, ACTS, Outcome, Quests, region};
 use crate::{App, DIM, GOLD, GOOD, Kind, Sort, Tab, View, advice, essentials, fuzzy, home, search, text};
 
@@ -60,6 +61,7 @@ const ICON: f32 = 28.0;
 const FOUND: Color32 = Color32::from_rgb(110, 80, 30);
 pub const ABILITIES: [&str; 6] = ["STR", "DEX", "CON", "INT", "WIS", "CHA"];
 
+// legendary is orange because the dragons voted
 pub fn rarity_color(r: Rarity) -> Color32 {
     match r {
         Rarity::Common => Color32::from_gray(215),
@@ -77,6 +79,7 @@ fn average(i: &Item) -> f64 {
     text::average(&w.damage).unwrap_or(0.0) + w.enchantment as f64 + extra
 }
 
+// LOUD TEXT
 pub fn heading(ui: &mut Ui, s: &str) {
     ui.add_space(12.0);
     ui.label(RichText::new(s).strong().size(15.0).color(GOLD));
@@ -86,9 +89,9 @@ fn row(ui: &mut Ui, name: &str, value: &str) {
     if !value.is_empty() {
         ui.label(RichText::new(name).color(DIM));
         // a grid cell doesn't wrap by itself
-        if value.len() > 80 {
+        if value.len() > 34 {
             ui.vertical(|ui| {
-                ui.set_width(600.0);
+                ui.set_width(ui.available_width().clamp(140.0, 600.0));
                 ui.label(value);
             });
         } else {
@@ -102,6 +105,7 @@ fn level_name(l: u32) -> String {
     if l == 0 { "Cantrip".into() } else { format!("Level {l}") }
 }
 
+// (score - 10) / 2, rounded down, the way the Dark Powers round your hopes
 pub fn modifier(score: i32) -> i32 {
     (score - 10).div_euclid(2)
 }
@@ -149,8 +153,10 @@ impl App {
         }
         egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::both().id_salt((self.f.tab as u8, self.here(db))).auto_shrink(false).show(ui, |ui| {
-                // long text wraps at a readable width
-                ui.set_max_width(ui.available_width().min(if self.f.tab == Tab::Compare { f32::INFINITY } else { 860.0 }));
+                // the pages make their own columns, see flow.rs
+                if self.f.tab == Tab::Home {
+                    ui.set_max_width(ui.available_width().min(1200.0));
+                }
                 // a quest has it next to its other buttons
                 if self.f.tab != Tab::Quests || !matches!(self.f.view, View::Quests | View::People) {
                     self.pin_corner(ui, db);
@@ -171,6 +177,13 @@ impl App {
                 ui.add_space(24.0);
             });
         });
+    }
+
+    /// Columns for the open page. Anything that swaps its content out counts as
+    /// another page, or the plan ends up being about a page that's dead.
+    pub fn flow(&self, ui: &Ui, db: &Db, narrowest: f32, most: usize) -> Flow {
+        let state = (db.places.is_some(), db.quests.is_some(), self.spoilers, self.f.honour, self.every_answer);
+        Flow::new(ui, (self.f.tab as u8, self.f.view as u8, self.here(db), state), narrowest, most)
     }
 
     /// In the corner of a page, next to the title.
@@ -220,13 +233,18 @@ impl App {
 
     fn filters(&mut self, ui: &mut Ui, db: &Db, r: &Rules) {
         ui.add_space(6.0);
-        ui.add(egui::TextEdit::singleline(&mut self.f.query).id(egui::Id::unique("filter")).hint_text(match self.f.tab {
-            Tab::Items => "Filter by name, effect, trader or area",
-            Tab::Maps => "Filter maps and waypoints",
-            Tab::Quests => "Search titles and every line, typos are ok",
-            Tab::Spells | Tab::Feats => "Filter by name or effect",
-            _ => "Filter this list",
-        }).desired_width(f32::INFINITY));
+        ui.add(
+            egui::TextEdit::singleline(&mut self.f.query)
+                .id(egui::Id::unique("filter"))
+                .hint_text(match self.f.tab {
+                    Tab::Items => "Filter by name, effect, trader or area",
+                    Tab::Maps => "Filter maps and waypoints",
+                    Tab::Quests => "Search titles and every line, typos are ok",
+                    Tab::Spells | Tab::Feats => "Filter by name or effect",
+                    _ => "Filter this list",
+                })
+                .desired_width(f32::INFINITY),
+        );
         let combo = |ui: &mut Ui, id: &str, all: &str, value: &mut String, mut options: Vec<String>| {
             options.sort();
             options.dedup();
@@ -426,40 +444,16 @@ impl App {
                 .spells
                 .iter()
                 .enumerate()
-                .filter(|(_, s)| {
-                    (f.all_spells || !s.classes.is_empty())
-                        && f.level.is_none_or(|l| l == s.level && !s.school.is_empty())
-                        && (f.class.is_empty() || s.classes.iter().any(|c| c.0 == f.class || c.0.starts_with(&format!("{} (", f.class))))
-                        && (f.school.is_empty() || s.school == f.school)
-                        && (!f.concentration || s.concentration)
-                        && (!f.ritual || s.ritual)
-                })
+                .filter(|(_, s)| (f.all_spells || !s.classes.is_empty()) && f.level.is_none_or(|l| l == s.level && !s.school.is_empty()) && (f.class.is_empty() || s.classes.iter().any(|c| c.0 == f.class || c.0.starts_with(&format!("{} (", f.class)))) && (f.school.is_empty() || s.school == f.school) && (!f.concentration || s.concentration) && (!f.ritual || s.ritual))
                 .filter_map(|(n, s)| Some((score(&s.name, &s.id, n)?, n)))
                 .collect(),
-            Tab::Classes => db
-                .classes
-                .iter()
-                .enumerate()
-                .filter_map(|(n, c)| Some((score(&c.name, "", n)?, n)))
-                .collect(),
+            Tab::Classes => db.classes.iter().enumerate().filter_map(|(n, c)| Some((score(&c.name, "", n)?, n))).collect(),
             Tab::Feats => db.feats.iter().enumerate().filter_map(|(n, x)| Some((score(&x.name, "", n)?, n))).collect(),
-            Tab::Creatures => r
-                .creatures
-                .iter()
-                .enumerate()
-                .filter(|(_, c)| f.unnamed || !c.unnamed)
-                .filter_map(|(n, c)| Some((score(&c.name, &c.id, n)?, n)))
-                .collect(),
+            Tab::Creatures => r.creatures.iter().enumerate().filter(|(_, c)| f.unnamed || !c.unnamed).filter_map(|(n, c)| Some((score(&c.name, &c.id, n)?, n))).collect(),
             Tab::Essentials => (0..essentials::pages()).filter_map(|n| Some((score(&essentials::page(n).0, "", n)?, n))).collect(),
             Tab::Builds => BUILDS.iter().enumerate().filter_map(|(n, b)| Some((score(b.who, "", n)?, n))).collect(),
             Tab::Maps => db.places.as_ref().map_or(vec![], |p| {
-                let mut v: Vec<(u32, usize)> = p
-                    .maps
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, m)| f.act.is_empty() || f.act == m.act)
-                    .filter_map(|(n, m)| Some((score(&m.name, "", n)?, n)))
-                    .collect();
+                let mut v: Vec<(u32, usize)> = p.maps.iter().enumerate().filter(|(_, m)| f.act.is_empty() || f.act == m.act).filter_map(|(n, m)| Some((score(&m.name, "", n)?, n))).collect();
                 // the big ones first, camps last
                 v.sort_by_key(|x| {
                     let m = &p.maps[x.1];
@@ -471,36 +465,18 @@ impl App {
                 let act = |a: &str| f.act.is_empty() || f.act == a || (f.act == SEVERAL && a.is_empty());
                 match f.view {
                     View::Quests => {
-                        let mut v: Vec<(u32, usize)> = z
-                            .quests
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, x)| !x.title.is_empty() && !x.id.starts_with("HIDDEN") && !x.steps.is_empty() && act(x.act))
-                            .filter_map(|(n, x)| Some((score(&x.title, &x.id, n)?, n)))
-                            .collect();
+                        let mut v: Vec<(u32, usize)> = z.quests.iter().enumerate().filter(|(_, x)| !x.title.is_empty() && !x.id.starts_with("HIDDEN") && !x.steps.is_empty() && act(x.act)).filter_map(|(n, x)| Some((score(&x.title, &x.id, n)?, n))).collect();
                         v.sort_by_key(|x| (ACTS.iter().position(|a| *a == z.quests[x.1].act), &z.quests[x.1].title));
                         v
                     }
-                    View::Talks => z
-                        .talks
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, t)| act(t.act) && (f.who.is_empty() || t.choices.iter().any(|c| c.good.approval.iter().chain(&c.bad.approval).any(|a| a.0 == f.who))))
-                        .filter_map(|(n, t)| Some((score(&t.title, &t.id, n)?, n)))
-                        .collect(),
+                    View::Talks => z.talks.iter().enumerate().filter(|(_, t)| act(t.act) && (f.who.is_empty() || t.choices.iter().any(|c| c.good.approval.iter().chain(&c.bad.approval).any(|a| a.0 == f.who)))).filter_map(|(n, t)| Some((score(&t.title, &t.id, n)?, n))).collect(),
                     View::People => {
                         let mut v: Vec<(u32, usize)> = z.people.iter().enumerate().filter(|(_, p)| f.act.is_empty() || p.act == f.act || p.folk.act == f.act).filter_map(|(n, p)| Some((score(&p.name, "", n)?, n))).collect();
                         // who you travel with first, then whoever has the most to say
                         v.sort_by_key(|x| (!z.people[x.1].companion, std::cmp::Reverse(z.people[x.1].lines)));
                         v
                     }
-                    View::Missable => z
-                        .areas()
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, a)| act(a.0))
-                        .filter_map(|(n, a)| Some((score(&a.1, "", n)?, n)))
-                        .collect(),
+                    View::Missable => z.areas().iter().enumerate().filter(|(_, a)| act(a.0)).filter_map(|(n, a)| Some((score(&a.1, "", n)?, n))).collect(),
                 }
             }),
             Tab::Compare | Tab::Home => vec![],
@@ -573,11 +549,7 @@ impl App {
         let mut pick = None;
         // up and down, unless something else is using the keys
         let busy = ui.memory(|m| m.focused()).is_some_and(|f| f != egui::Id::unique("filter"));
-        let step = if busy || self.rows.is_empty() {
-            0
-        } else {
-            ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) as i32 - i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) as i32)
-        };
+        let step = if busy || self.rows.is_empty() { 0 } else { ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) as i32 - i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) as i32) };
         // a different list starts at the top
         let mut offset = changed.then_some(0.0);
         if step != 0 || self.reveal {
@@ -840,51 +812,67 @@ impl App {
             }
             ui.add_space(6.0);
         }
-        egui::Grid::new("item").num_columns(2).spacing([24.0, 6.0]).show(ui, |ui| {
-            for (name, value) in facts(i) {
-                row(ui, name, &value);
-            }
+        let mut flow = self.flow(ui, db, 400.0, 3);
+        flow.part(ui, |ui| {
+            egui::Grid::new("item").num_columns(2).spacing([24.0, 6.0]).show(ui, |ui| {
+                for (name, value) in facts(i) {
+                    row(ui, name, &value);
+                }
+            });
         });
         if !i.uses.is_empty() {
-            heading(ui, "What it does");
-            for (_, text) in &i.uses {
-                ui.label(text);
-            }
-            if !i.use_cost.is_empty() {
-                ui.label(RichText::new(format!("Takes: {}", i.use_cost)).color(DIM));
-            }
+            flow.part(ui, |ui| {
+                heading(ui, "What it does");
+                for (_, text) in &i.uses {
+                    ui.label(text);
+                }
+                if !i.use_cost.is_empty() {
+                    ui.label(RichText::new(format!("Takes: {}", i.use_cost)).color(DIM));
+                }
+            });
         }
         if !i.boosts.is_empty() {
-            heading(ui, "Bonuses");
-            for b in &i.boosts {
-                ui.label(format!("• {b}"));
-            }
+            flow.part(ui, |ui| {
+                heading(ui, "Bonuses");
+                for b in &i.boosts {
+                    ui.label(format!("• {b}"));
+                }
+            });
         }
         if i.passives.iter().any(|p| db.passive(r, p).is_some()) {
-            heading(ui, "Effects");
-            self.passives(ui, db, r, &i.passives);
+            flow.part(ui, |ui| {
+                heading(ui, "Effects");
+                self.passives(ui, db, r, &i.passives);
+            });
         }
         let statuses: Vec<_> = i.statuses.iter().filter_map(|s| db.status(r, s)).collect();
         if !statuses.is_empty() {
-            heading(ui, "While equipped");
-            for s in statuses {
-                ui.label(RichText::new(&s.name).strong());
-                ui.label(&s.text);
-            }
+            flow.part(ui, |ui| {
+                heading(ui, "While equipped");
+                for s in statuses {
+                    ui.label(RichText::new(&s.name).strong());
+                    ui.label(&s.text);
+                }
+            });
         }
         if i.spells.iter().any(|s| r.spell_at.contains_key(s)) {
-            heading(ui, "Gives");
-            self.spell_links(ui, db, r, &i.spells);
-        }
-        self.where_to(ui, db, i);
-        if i.weapon.is_some() {
-            self.calculator(ui, i);
+            flow.part(ui, |ui| {
+                heading(ui, "Gives");
+                self.spell_links(ui, db, r, &i.spells);
+            });
         }
         if !i.text.is_empty() {
-            heading(ui, "Description");
-            ui.label(RichText::new(&i.text).italics());
+            flow.part(ui, |ui| {
+                heading(ui, "Description");
+                ui.label(RichText::new(&i.text).italics());
+            });
         }
-        self.honour_box(ui, db, i.kind, &i.id);
+        flow.part(ui, |ui| self.where_to(ui, db, i));
+        if i.weapon.is_some() {
+            flow.part(ui, |ui| self.calculator(ui, i));
+        }
+        flow.part(ui, |ui| self.honour_box(ui, db, i.kind, &i.id));
+        flow.finish(ui);
         Self::id_line(ui, &i.id);
     }
 
@@ -999,17 +987,23 @@ impl App {
         let Some(w) = &i.weapon else { return };
         let a = &mut self.attack;
         heading(ui, "Hit chance and damage");
-        egui::Grid::new("fields").num_columns(8).spacing([12.0, 6.0]).show(ui, |ui| {
+        egui::Grid::new("fields").num_columns(6).spacing([7.0, 6.0]).show(ui, |ui| {
             let mut n = 0;
             let mut field = |name: &str, v: &mut i32, range: std::ops::RangeInclusive<i32>, hint: &str| {
                 ui.label(RichText::new(name).color(DIM));
                 ui.add(egui::DragValue::new(v).range(range)).on_hover_text(hint);
                 n += 1;
-                if n == 4 {
+                if n % 3 == 0 {
                     ui.end_row();
                 }
             };
-            let ability = if w.finesse { "STR/DEX modifier" } else if w.ranged { "DEX modifier" } else { "STR modifier" };
+            let ability = if w.finesse {
+                "STR/DEX modifier"
+            } else if w.ranged {
+                "DEX modifier"
+            } else {
+                "STR modifier"
+            };
             field(ability, &mut a.ability, -5..=10, "Added to hit and damage. 16 is +3, 18 is +4, 20 is +5");
             field("Proficiency", &mut a.proficiency, 0..=6, "+2 at level 1, +3 at 5, +4 at 9. 0 if you aren't proficient");
             field("Other to hit", &mut a.hit, -20..=20, "Bless is about +2, Great Weapon Master is -5");
@@ -1063,47 +1057,62 @@ impl App {
             ui.label(&s.text);
             ui.add_space(8.0);
         }
-        egui::Grid::new("spell").num_columns(2).spacing([24.0, 6.0]).show(ui, |ui| spell_rows(ui, s));
+        let mut flow = self.flow(ui, db, 400.0, 3);
+        flow.part(ui, |ui| {
+            egui::Grid::new("spell").num_columns(2).spacing([24.0, 6.0]).show(ui, |ui| spell_rows(ui, s));
+        });
         if !s.upcast.is_empty() {
-            heading(ui, "With a higher slot");
-            if !s.upcast_text.is_empty() {
-                ui.label(&s.upcast_text);
-            }
-            if s.upcast.iter().any(|u| !u.damage.is_empty() || !u.targets.is_empty()) {
-                egui::Grid::new("upcast").num_columns(3).striped(true).spacing([24.0, 6.0]).show(ui, |ui| {
-                    for u in &s.upcast {
-                        ui.label(RichText::new(format!("Level {}", u.level)).color(DIM));
-                        ui.label(u.damage.join(", "));
-                        ui.label(&u.targets);
-                        ui.end_row();
-                    }
-                });
-            }
+            flow.part(ui, |ui| {
+                heading(ui, "With a higher slot");
+                if !s.upcast_text.is_empty() {
+                    ui.label(&s.upcast_text);
+                }
+                if s.upcast.iter().any(|u| !u.damage.is_empty() || !u.targets.is_empty()) {
+                    egui::Grid::new("upcast").num_columns(3).striped(true).spacing([24.0, 6.0]).show(ui, |ui| {
+                        for u in &s.upcast {
+                            ui.label(RichText::new(format!("Level {}", u.level)).color(DIM));
+                            ui.label(u.damage.join(", "));
+                            ui.label(&u.targets);
+                            ui.end_row();
+                        }
+                    });
+                }
+            });
         }
         if !s.versions.is_empty() {
-            heading(ui, "Versions");
-            self.spell_links(ui, db, r, &s.versions);
+            flow.part(ui, |ui| {
+                heading(ui, "Versions");
+                self.spell_links(ui, db, r, &s.versions);
+            });
         }
         if !s.classes.is_empty() {
-            heading(ui, "Who can learn it");
-            for (class, level) in &s.classes {
-                ui.label(format!("• {class}, from class level {level}"));
-            }
+            flow.part(ui, |ui| {
+                heading(ui, "Who can learn it");
+                for (class, level) in &s.classes {
+                    ui.label(format!("• {class}, from class level {level}"));
+                }
+            });
         }
         let givers: Vec<&Item> = r.items.iter().filter(|i| !i.spare && i.spells.contains(&s.id)).take(40).collect();
-        if !givers.is_empty() {
-            heading(ui, "Items that give it");
-            for i in givers {
-                ui.horizontal(|ui| {
-                    self.icon(ui, db, &i.icon, 24.0);
-                    if ui.link(RichText::new(&i.name).color(rarity_color(i.rarity))).clicked() {
-                        self.f.kind = kind_of(i);
-                        self.visit(Tab::Items, |o| o.item = Some(i.id.clone()));
-                    }
-                });
-            }
+        // a dozen at a time, so a long list can go on in the next column
+        for (n, some) in givers.chunks(12).enumerate() {
+            flow.part(ui, |ui| {
+                if n == 0 {
+                    heading(ui, "Items that give it");
+                }
+                for i in some {
+                    ui.horizontal(|ui| {
+                        self.icon(ui, db, &i.icon, 24.0);
+                        if ui.link(RichText::new(&i.name).color(rarity_color(i.rarity))).on_hover_ui(|ui| self.item_tip(ui, db, i)).clicked() {
+                            self.f.kind = kind_of(i);
+                            self.visit(Tab::Items, |o| o.item = Some(i.id.clone()));
+                        }
+                    });
+                }
+            });
         }
-        self.honour_box(ui, db, "SpellData", &s.id);
+        flow.part(ui, |ui| self.honour_box(ui, db, "SpellData", &s.id));
+        flow.finish(ui);
         Self::id_line(ui, &s.id);
     }
 
@@ -1124,35 +1133,39 @@ impl App {
             ui.add_space(6.0);
             ui.label(RichText::new(&s.text).italics());
         }
+        let mut flow = self.flow(ui, db, 380.0, 4);
         for level in 1..=12 {
             let rows: Vec<(&Class, &Level)> = [Some(c), sub].into_iter().flatten().flat_map(|x| x.levels.iter().filter(move |l| l.level == level).map(move |l| (x, l))).collect();
             if rows.is_empty() {
                 continue;
             }
-            heading(ui, &format!("Level {level}"));
-            ui.indent(level, |ui| {
-                for (n, (owner, l)) in rows.into_iter().enumerate() {
-                    if !std::ptr::eq(owner, c) {
-                        ui.label(RichText::new(&owner.name).small().color(GOLD));
+            flow.part(ui, |ui| {
+                heading(ui, &format!("Level {level}"));
+                ui.indent(level, |ui| {
+                    for (n, (owner, l)) in rows.into_iter().enumerate() {
+                        if !std::ptr::eq(owner, c) {
+                            ui.label(RichText::new(&owner.name).small().color(GOLD));
+                        }
+                        if l.subclass {
+                            ui.label("• Choose a subclass");
+                        }
+                        if l.feat {
+                            ui.label("• Choose a feat");
+                        }
+                        for b in &l.boosts {
+                            ui.label(format!("• {b}"));
+                        }
+                        self.passives(ui, db, r, &l.passives);
+                        let gone: Vec<String> = l.removed.iter().filter_map(|p| db.passive(r, p)).map(|p| p.name).collect();
+                        if !gone.is_empty() {
+                            ui.label(RichText::new(format!("Replaces: {}", gone.join(", "))).color(DIM));
+                        }
+                        self.picks(ui, db, r, &l.picks, (level, n));
                     }
-                    if l.subclass {
-                        ui.label("• Choose a subclass");
-                    }
-                    if l.feat {
-                        ui.label("• Choose a feat");
-                    }
-                    for b in &l.boosts {
-                        ui.label(format!("• {b}"));
-                    }
-                    self.passives(ui, db, r, &l.passives);
-                    let gone: Vec<String> = l.removed.iter().filter_map(|p| db.passive(r, p)).map(|p| p.name).collect();
-                    if !gone.is_empty() {
-                        ui.label(RichText::new(format!("Replaces: {}", gone.join(", "))).color(DIM));
-                    }
-                    self.picks(ui, db, r, &l.picks, (level, n));
-                }
+                });
             });
         }
+        flow.finish(ui);
     }
 
     fn picks(&mut self, ui: &mut Ui, db: &Db, r: &Rules, picks: &[(String, Vec<String>)], salt: (u32, usize)) {
@@ -1173,100 +1186,126 @@ impl App {
         let Some(f) = db.feats.get(self.open.feat) else { return self.nothing(ui, db, "a feat") };
         self.title(ui, db, &f.name, "", Color32::WHITE, "Feat");
         ui.label(&f.text);
+        let mut flow = self.flow(ui, db, 400.0, 2);
         if f.passives.iter().any(|p| db.passive(r, p).is_some_and(|p| !p.text.is_empty())) {
-            heading(ui, "Gives");
-            self.passives(ui, db, r, &f.passives);
+            flow.part(ui, |ui| {
+                heading(ui, "Gives");
+                self.passives(ui, db, r, &f.passives);
+            });
         }
         if !f.picks.is_empty() {
-            heading(ui, "Choices");
-            self.picks(ui, db, r, &f.picks, (0, 0));
+            flow.part(ui, |ui| {
+                heading(ui, "Choices");
+                self.picks(ui, db, r, &f.picks, (0, 0));
+            });
         }
+        flow.finish(ui);
     }
 
     fn creature_page(&mut self, ui: &mut Ui, db: &Db, r: &Rules) {
         let find = |(id, name): &(String, String)| r.creatures.iter().find(|c| c.id == *id && c.name == *name);
         let Some(c) = self.open.creature.as_ref().and_then(find) else { return self.nothing(ui, db, "a creature") };
         self.title(ui, db, &c.name, "", Color32::WHITE, if c.unnamed { "Internal name only" } else { "" });
-        egui::Grid::new("hp").num_columns(3).spacing([28.0, 4.0]).show(ui, |ui| {
-            for (name, percent) in [("Explorer", c.hp_easy), ("Balanced", 100), (if self.f.honour { "Honour" } else { "Tactician" }, c.hp_hard)] {
-                ui.vertical(|ui| {
-                    ui.set_width(90.0);
-                    ui.label(RichText::new(name).color(DIM));
-                    ui.label(RichText::new(format!("{} HP", c.hp * percent / 100)).size(18.0).strong());
+        let mut flow = self.flow(ui, db, 400.0, 3);
+        flow.part(ui, |ui| {
+            egui::Grid::new("hp").num_columns(3).spacing([28.0, 4.0]).show(ui, |ui| {
+                for (name, percent) in [("Explorer", c.hp_easy), ("Balanced", 100), (if self.f.honour { "Honour" } else { "Tactician" }, c.hp_hard)] {
+                    ui.vertical(|ui| {
+                        ui.set_width(90.0);
+                        ui.label(RichText::new(name).color(DIM));
+                        ui.label(RichText::new(format!("{} HP", c.hp * percent / 100)).size(18.0).strong());
+                    });
+                }
+                ui.end_row();
+            });
+            ui.add_space(8.0);
+            egui::Grid::new("abilities").num_columns(6).spacing([22.0, 2.0]).show(ui, |ui| {
+                for a in ABILITIES {
+                    ui.label(RichText::new(a).color(DIM));
+                }
+                ui.end_row();
+                for a in c.abilities {
+                    ui.label(format!("{a} ({:+})", modifier(a)));
+                }
+                ui.end_row();
+            });
+            ui.add_space(8.0);
+            egui::Grid::new("creature").num_columns(2).spacing([24.0, 6.0]).show(ui, |ui| creature_rows(ui, c));
+        });
+        flow.part(ui, |ui| {
+            if let Some(p) = &db.places {
+                let mut spots: Vec<String> = p.people.get(&c.id).into_iter().flatten().filter(|x| x.0 == c.name).map(|x| spot(&p.places[x.3 as usize])).collect();
+                spots.sort();
+                spots.dedup();
+                if !spots.is_empty() {
+                    heading(ui, "Where");
+                    for s in spots.iter().take(12) {
+                        ui.label(format!("• {s}"));
+                    }
+                    if spots.len() > 12 {
+                        ui.label(RichText::new(format!("and {} more", spots.len() - 12)).color(DIM));
+                    }
+                }
+            }
+        });
+        flow.part(ui, |ui| {
+            if !c.resistances.is_empty() {
+                heading(ui, "Damage types");
+                egui::Grid::new("resist").num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
+                    for (t, v) in &c.resistances {
+                        ui.label(t);
+                        let color = if v.contains("Vulnerable") {
+                            GOOD
+                        } else if v.contains("Immune") {
+                            Color32::from_rgb(235, 130, 110)
+                        } else {
+                            Color32::from_rgb(230, 190, 110)
+                        };
+                        ui.colored_label(color, v);
+                        ui.end_row();
+                    }
                 });
             }
-            ui.end_row();
         });
-        ui.add_space(8.0);
-        egui::Grid::new("abilities").num_columns(6).spacing([22.0, 2.0]).show(ui, |ui| {
-            for a in ABILITIES {
-                ui.label(RichText::new(a).color(DIM));
+        flow.part(ui, |ui| {
+            if !c.boosts.is_empty() {
+                heading(ui, "Bonuses");
+                for b in &c.boosts {
+                    ui.label(format!("• {b}"));
+                }
             }
-            ui.end_row();
-            for a in c.abilities {
-                ui.label(format!("{a} ({:+})", modifier(a)));
-            }
-            ui.end_row();
         });
-        ui.add_space(8.0);
-        egui::Grid::new("creature").num_columns(2).spacing([24.0, 6.0]).show(ui, |ui| creature_rows(ui, c));
-        if let Some(p) = &db.places {
-            let mut spots: Vec<String> = p.people.get(&c.id).into_iter().flatten().filter(|x| x.0 == c.name).map(|x| spot(&p.places[x.3 as usize])).collect();
-            spots.sort();
-            spots.dedup();
-            if !spots.is_empty() {
-                heading(ui, "Where");
-                for s in spots.iter().take(12) {
-                    ui.label(format!("• {s}"));
-                }
-                if spots.len() > 12 {
-                    ui.label(RichText::new(format!("and {} more", spots.len() - 12)).color(DIM));
+        flow.part(ui, |ui| {
+            if c.passives.iter().any(|p| db.passive(r, p).is_some()) {
+                heading(ui, "Features");
+                self.passives(ui, db, r, &c.passives);
+            }
+        });
+        flow.part(ui, |ui| {
+            let extra: Vec<_> = c
+                .difficulty
+                .iter()
+                .filter_map(|(when, s)| {
+                    let boosts: Vec<String> = text::split(r.stats.get("StatusData", s, "Boosts"), ';').into_iter().filter_map(|b| text::boost(b, &db.common.maps)).collect();
+                    let passives: Vec<String> = r.stats.get("StatusData", s, "Passives").split(';').map(|p| p.trim().to_string()).filter(|p| db.passive(r, p).is_some()).collect();
+                    (!boosts.is_empty() || !passives.is_empty()).then_some((when, boosts, passives))
+                })
+                .collect();
+            if !extra.is_empty() {
+                heading(ui, "By difficulty");
+                for (when, boosts, passives) in extra {
+                    if !boosts.is_empty() {
+                        ui.label(format!("{when}: {}", boosts.join(", ")));
+                    }
+                    if !passives.is_empty() {
+                        ui.label(format!("{when} adds:"));
+                        self.passives(ui, db, r, &passives);
+                    }
                 }
             }
-        }
-        if !c.resistances.is_empty() {
-            heading(ui, "Damage types");
-            egui::Grid::new("resist").num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
-                for (t, v) in &c.resistances {
-                    ui.label(t);
-                    let color = if v.contains("Vulnerable") { GOOD } else if v.contains("Immune") { Color32::from_rgb(235, 130, 110) } else { Color32::from_rgb(230, 190, 110) };
-                    ui.colored_label(color, v);
-                    ui.end_row();
-                }
-            });
-        }
-        if !c.boosts.is_empty() {
-            heading(ui, "Bonuses");
-            for b in &c.boosts {
-                ui.label(format!("• {b}"));
-            }
-        }
-        if c.passives.iter().any(|p| db.passive(r, p).is_some()) {
-            heading(ui, "Features");
-            self.passives(ui, db, r, &c.passives);
-        }
-        let extra: Vec<_> = c
-            .difficulty
-            .iter()
-            .filter_map(|(when, s)| {
-                let boosts: Vec<String> = text::split(r.stats.get("StatusData", s, "Boosts"), ';').into_iter().filter_map(|b| text::boost(b, &db.common.maps)).collect();
-                let passives: Vec<String> = r.stats.get("StatusData", s, "Passives").split(';').map(|p| p.trim().to_string()).filter(|p| db.passive(r, p).is_some()).collect();
-                (!boosts.is_empty() || !passives.is_empty()).then_some((when, boosts, passives))
-            })
-            .collect();
-        if !extra.is_empty() {
-            heading(ui, "By difficulty");
-            for (when, boosts, passives) in extra {
-                if !boosts.is_empty() {
-                    ui.label(format!("{when}: {}", boosts.join(", ")));
-                }
-                if !passives.is_empty() {
-                    ui.label(format!("{when} adds:"));
-                    self.passives(ui, db, r, &passives);
-                }
-            }
-        }
-        self.honour_box(ui, db, "Character", &c.id);
+        });
+        flow.part(ui, |ui| self.honour_box(ui, db, "Character", &c.id));
+        flow.finish(ui);
         Self::id_line(ui, &c.id);
     }
 
@@ -1329,7 +1368,9 @@ impl App {
             self.visit(Tab::Items, |o| o.item = Some(i.id.clone()));
         }
         if let Some((_, place)) = db.places.as_ref().and_then(|p| minmax::first(p, i)) {
-            ui.label(RichText::new(format!("{} · {}", source(place).trim_start_matches("• "), spot(place))).small().color(DIM));
+            // on one line, the whole story when you point at it
+            let from = format!("{} · {}", source(place).trim_start_matches("• "), spot(place));
+            ui.add(egui::Label::new(RichText::new(&from).small().color(DIM)).truncate()).on_hover_text(from);
         }
     }
 
@@ -1337,7 +1378,11 @@ impl App {
     fn need(&mut self, ui: &mut Ui, db: &Db, n: &essentials::Need, i: &Item) {
         let mut on = self.have.contains(n.item);
         if ui.checkbox(&mut on, "").on_hover_text("Got it").changed() {
-            if on { self.have.insert(n.item.into()) } else { self.have.remove(n.item) };
+            if on {
+                self.have.insert(n.item.into())
+            } else {
+                self.have.remove(n.item)
+            };
         }
         self.icon(ui, db, &i.icon, 28.0);
         if ui.link(RichText::new(&i.name).size(15.0).color(rarity_color(i.rarity))).on_hover_ui(|ui| self.item_tip(ui, db, i)).clicked() {
@@ -1377,41 +1422,45 @@ impl App {
                 self.have.remove(x.item);
             }
         }
+        let mut flow = self.flow(ui, db, 390.0, 4);
         for x in g.needs {
             let Some(i) = find(x.item) else { continue };
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                self.need(ui, db, x, i);
-                if !x.keep.is_empty() {
-                    ui.label(RichText::new(format!("keep {}", x.keep)).strong().color(GOLD));
-                }
-            });
-            ui.indent(("need", x.item), |ui| {
-                ui.label(x.why);
-                let Some(p) = &db.places else { return };
-                if let Some(r) = p.recipe(&i.id) {
-                    ui.label(RichText::new(format!("Brew it: {r}")).size(12.5).color(Color32::from_rgb(150, 200, 170)));
-                }
-                if !x.buy {
-                    return;
-                }
-                let stock = p.stock(i);
-                for act in essentials::SHOPS {
-                    let here: Vec<&Seller> = stock.iter().filter(|s| s.act == act).take(3).collect();
-                    if here.is_empty() {
-                        continue;
+            flow.part(ui, |ui| {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    self.need(ui, db, x, i);
+                    if !x.keep.is_empty() {
+                        ui.label(RichText::new(format!("keep {}", x.keep)).strong().color(GOLD));
                     }
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        ui.label(RichText::new(act).size(12.5).color(GOLD));
-                        for s in here {
-                            self.seller(ui, s, true);
-                            ui.add_space(8.0);
+                });
+                ui.indent(("need", x.item), |ui| {
+                    ui.label(x.why);
+                    let Some(p) = &db.places else { return };
+                    if let Some(r) = p.recipe(&i.id) {
+                        ui.label(RichText::new(format!("Brew it: {r}")).size(12.5).color(Color32::from_rgb(150, 200, 170)));
+                    }
+                    if !x.buy {
+                        return;
+                    }
+                    let stock = p.stock(i);
+                    for act in essentials::SHOPS {
+                        let here: Vec<&Seller> = stock.iter().filter(|s| s.act == act).take(3).collect();
+                        if here.is_empty() {
+                            continue;
                         }
-                    });
-                }
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            ui.label(RichText::new(act).size(12.5).color(GOLD));
+                            for s in here {
+                                self.seller(ui, s, true);
+                                ui.add_space(8.0);
+                            }
+                        });
+                    }
+                });
             });
         }
+        flow.finish(ui);
         if db.places.is_none() && self.finding.is_some() {
             ui.label(RichText::new("Finding who sells what...").color(DIM));
         }
@@ -1442,87 +1491,105 @@ impl App {
         if by.is_empty() {
             ui.label(RichText::new("Everything is ticked off").color(DIM));
         }
+        let mut flow = self.flow(ui, db, 350.0, 4);
         for (who, mut list) in by {
             list.sort_by(|a, b| b.2.chance.unwrap_or(0.0).total_cmp(&a.2.chance.unwrap_or(0.0)));
-            ui.add_space(14.0);
-            ui.horizontal(|ui| {
-                let place = list.iter().map(|x| x.2.place).find(|p| p.at.is_some()).unwrap_or(list[0].2.place);
-                ui.label(RichText::new(who).strong().size(16.0).color(GOLD));
-                match place.map.zip(place.at) {
-                    Some((m, at)) => {
-                        let area = if place.area.is_empty() { "on the map" } else { &place.area };
-                        if ui.link(RichText::new(area).size(12.5)).on_hover_text("Show on the map").clicked() {
-                            self.visit(Tab::Maps, |o| (o.map, o.spot) = (m as usize, Some(at)));
+            flow.part(ui, |ui| {
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    let place = list.iter().map(|x| x.2.place).find(|p| p.at.is_some()).unwrap_or(list[0].2.place);
+                    ui.label(RichText::new(who).strong().size(16.0).color(GOLD));
+                    match place.map.zip(place.at) {
+                        Some((m, at)) => {
+                            let area = if place.area.is_empty() { "on the map" } else { &place.area };
+                            if ui.link(RichText::new(area).size(12.5)).on_hover_text("Show on the map").clicked() {
+                                self.visit(Tab::Maps, |o| (o.map, o.spot) = (m as usize, Some(at)));
+                            }
+                        }
+                        None => {
+                            ui.label(RichText::new(&place.area).size(12.5).color(DIM));
                         }
                     }
-                    None => {
-                        ui.label(RichText::new(&place.area).size(12.5).color(DIM));
-                    }
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                for (x, i, s) in &list {
-                    ui.allocate_ui(egui::vec2(390.0, 32.0), |ui| {
+                });
+                // what they're likely to have first. The rest is a fold, and a prayer
+                let sure = list.iter().filter(|x| x.2.chance.is_some_and(|c| c >= 0.5)).count().max(3).min(list.len());
+                let mut lines = |ui: &mut Ui, some: &[(&essentials::Need, &Item, Seller)]| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    for (x, i, s) in some {
                         ui.horizontal(|ui| {
-                            ui.set_width(390.0);
                             self.need(ui, db, x, i);
                             self.seller(ui, s, false);
                         });
-                    });
+                    }
+                };
+                lines(ui, &list[..sure]);
+                if sure < list.len() {
+                    egui::CollapsingHeader::new(RichText::new(format!("{} more they sometimes have", list.len() - sure)).size(12.5).color(DIM)).id_salt(("maybe", who)).show(ui, |ui| lines(ui, &list[sure..]));
                 }
+                ui.add_space(12.0);
             });
         }
+        flow.finish(ui);
         ui.add_space(12.0);
         ui.label(RichText::new("Amounts are averages for a trader who's just restocked. \"Sometimes\" means it's drawn from a big mixed list").size(12.5).color(DIM));
     }
 
-    pub fn rank_tables(&mut self, ui: &mut Ui, db: &Db, b: &Build, k: &Ranks) {
+    pub fn rank_tables(&mut self, ui: &mut Ui, flow: &mut Flow, db: &Db, b: &Build, k: &Ranks) {
         let Some(style) = b.style else {
-            heading(ui, "Hardest hitting spells");
-            egui::Grid::new("spells").num_columns(4).striped(true).spacing([20.0, 5.0]).show(ui, |ui| {
-                for h in ["", "Average", "Slot", "Area"] {
+            flow.part(ui, |ui| {
+                heading(ui, "Hardest hitting spells");
+                egui::Grid::new("spells").num_columns(4).striped(true).spacing([20.0, 5.0]).show(ui, |ui| {
+                    for h in ["", "Average", "Slot", "Area"] {
+                        ui.label(RichText::new(h).color(DIM));
+                    }
+                    ui.end_row();
+                    for (id, slot, d) in &k.spells {
+                        let s = &db.normal.spells[db.normal.spell_at[id]];
+                        if ui.link(&s.name).on_hover_text(&s.text).clicked() {
+                            self.visit(Tab::Spells, |o| o.spell = Some(id.clone()));
+                        }
+                        ui.label(format!("{d:.0}"));
+                        ui.label(format!("{slot}"));
+                        ui.label(&s.area);
+                        ui.end_row();
+                    }
+                });
+                ui.label(RichText::new("All of a spell's dice on one target, before saves. Damage that repeats each turn counts once per listed part.").small().color(DIM));
+            });
+            return;
+        };
+        let find = |id: &str| db.normal.item_at.get(id).map(|i| &db.normal.items[*i]);
+        flow.part(ui, |ui| {
+            heading(ui, "Damage, from the game's numbers");
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Enemy AC").color(DIM));
+                ui.add(egui::DragValue::new(&mut self.attack.ac).range(1..=40));
+            });
+            egui::Grid::new("damage").num_columns(4).striped(true).spacing([16.0, 5.0]).show(ui, |ui| {
+                for h in ["Level", "First turn", "Each turn after", if style == Style::Blast { "" } else { "With" }] {
                     ui.label(RichText::new(h).color(DIM));
                 }
                 ui.end_row();
-                for (id, slot, d) in &k.spells {
-                    let s = &db.normal.spells[db.normal.spell_at[id]];
-                    if ui.link(&s.name).on_hover_text(&s.text).clicked() {
-                        self.visit(Tab::Spells, |o| o.spell = Some(id.clone()));
-                    }
-                    ui.label(format!("{d:.0}"));
-                    ui.label(format!("{slot}"));
-                    ui.label(&s.area);
+                for (level, id, d) in &k.levels {
+                    ui.label(level.to_string());
+                    ui.label(RichText::new(format!("{:.0}", d.opening)).strong().color(GOOD));
+                    ui.label(format!("{:.0}", d.turn));
+                    ui.label(find(id).map_or("", |i| i.name.as_str()));
                     ui.end_row();
                 }
             });
-            ui.label(RichText::new("All of a spell's dice on one target, before saves. Damage that repeats each turn counts once per listed part.").small().color(DIM));
-            return;
-        };
-        heading(ui, "Damage, from the game's numbers");
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Enemy AC").color(DIM));
-            ui.add(egui::DragValue::new(&mut self.attack.ac).range(1..=40));
         });
-        let find = |id: &str| db.normal.item_at.get(id).map(|i| &db.normal.items[*i]);
-        egui::Grid::new("damage").num_columns(4).striped(true).spacing([24.0, 5.0]).show(ui, |ui| {
-            for h in ["Level", "First turn", "Each turn after", if style == Style::Blast { "" } else { "With" }] {
-                ui.label(RichText::new(h).color(DIM));
-            }
-            ui.end_row();
-            for (level, id, d) in &k.levels {
-                ui.label(level.to_string());
-                ui.label(RichText::new(format!("{:.0}", d.opening)).strong().color(GOOD));
-                ui.label(format!("{:.0}", d.turn));
-                ui.label(find(id).map_or("", |i| i.name.as_str()));
-                ui.end_row();
-            }
-        });
-        if style != Style::Blast {
-            heading(ui, "Best weapons by act");
-            if db.places.is_none() {
+        if style != Style::Blast && db.places.is_none() {
+            flow.part(ui, |ui| {
+                heading(ui, "Best weapons by act");
                 ui.label(RichText::new("Waiting for the item locations...").color(DIM));
-            }
-            for (act, all) in k.weapons.iter().enumerate() {
+            });
+        }
+        for (act, all) in k.weapons.iter().enumerate() {
+            flow.part(ui, |ui| {
+                if act == 0 {
+                    heading(ui, "Best weapons by act");
+                }
                 ui.label(RichText::new(format!("By act {}", act + 1)).strong());
                 for (id, d) in all {
                     if let Some(i) = find(id) {
@@ -1533,39 +1600,42 @@ impl App {
                     }
                 }
                 ui.add_space(4.0);
-            }
+            });
         }
-        heading(ui, "Class splits compared");
-        ui.label(RichText::new(format!("Every way to split 12 levels over {}, keeping {} {} or more. Total damage over three turns.", b.against.join(", "), b.keep.0, b.keep.1)).small().color(DIM));
-        egui::Grid::new("splits").num_columns(4).striped(true).spacing([24.0, 5.0]).show(ui, |ui| {
-            for h in ["", "3 turns", "First turn", "After"] {
-                ui.label(RichText::new(h).color(DIM));
-            }
-            ui.end_row();
-            let own = b.split(12);
-            for (n, (s, d)) in k.splits.iter().enumerate() {
-                let mine = *s == own;
-                let place = if mine { k.place + 1 } else { n + 1 };
-                let name = format!("{place}. {}{}", minmax::name(s), if mine { "  (this plan)" } else { "" });
-                ui.label(if mine { RichText::new(name).strong().color(GOLD) } else { RichText::new(name) });
-                ui.label(format!("{:.0}", d.fight()));
-                ui.label(format!("{:.0}", d.opening));
-                ui.label(format!("{:.0}", d.turn));
+        flow.part(ui, |ui| {
+            heading(ui, "Class splits compared");
+            ui.label(RichText::new(format!("Every way to split 12 levels over {}, keeping {} {} or more. Total damage over three turns.", b.against.join(", "), b.keep.0, b.keep.1)).small().color(DIM));
+            egui::Grid::new("splits").num_columns(4).striped(true).spacing([16.0, 5.0]).show(ui, |ui| {
+                for h in ["", "3 turns", "First turn", "After"] {
+                    ui.label(RichText::new(h).color(DIM));
+                }
                 ui.end_row();
-            }
-        });
-        egui::CollapsingHeader::new("What the numbers count").id_salt("counts").show(ui, |ui| {
-            for l in [
-                "Counted: weapon dice, enchantment, always-on extra damage, ability, proficiency, Extra Attack, Action Surge, superiority dice, Rage, Sneak Attack, Archery, Dread Ambusher, Tavern Brawler, Divine Smite with the best slots, Quickened Eldritch Blast.",
-                "Great Weapon Master and Sharpshooter are used only when -5 to hit and +10 damage comes out ahead.",
-                "Assumed: normal rolls with no advantage, a stealth start for Assassin, Rage already on, Sneak Attack available, the first feat for the style's own feat and the rest for the main ability.",
-                "Not counted: item effects written as text, elixirs, other fighting styles, party buffs, resistances. Hover an item to read its effects.",
-            ] {
-                ui.label(format!("• {l}"));
-            }
+                let own = b.split(12);
+                for (n, (s, d)) in k.splits.iter().enumerate() {
+                    let mine = *s == own;
+                    let place = if mine { k.place + 1 } else { n + 1 };
+                    let name = format!("{place}. {}{}", minmax::name(s), if mine { "  (this plan)" } else { "" });
+                    ui.label(if mine { RichText::new(name).strong().color(GOLD) } else { RichText::new(name) });
+                    ui.label(format!("{:.0}", d.fight()));
+                    ui.label(format!("{:.0}", d.opening));
+                    ui.label(format!("{:.0}", d.turn));
+                    ui.end_row();
+                }
+            });
+            egui::CollapsingHeader::new("What the numbers count").id_salt("counts").show(ui, |ui| {
+                for l in [
+                    "Counted: weapon dice, enchantment, always-on extra damage, ability, proficiency, Extra Attack, Action Surge, superiority dice, Rage, Sneak Attack, Archery, Dread Ambusher, Tavern Brawler, Divine Smite with the best slots, Quickened Eldritch Blast.",
+                    "Great Weapon Master and Sharpshooter are used only when -5 to hit and +10 damage comes out ahead.",
+                    "Assumed: normal rolls with no advantage, a stealth start for Assassin, Rage already on, Sneak Attack available, the first feat for the style's own feat and the rest for the main ability.",
+                    "Not counted: item effects written as text, elixirs, other fighting styles, party buffs, resistances. Hover an item to read its effects.",
+                ] {
+                    ui.label(format!("• {l}"));
+                }
+            });
         });
     }
 
+    // two swords enter. one sword leaves. the other goes in the camp chest forever
     fn compare_page(&mut self, ui: &mut Ui, db: &Db, r: &Rules) {
         let items: Vec<&Item> = self.compare.iter().filter_map(|id| r.item_at.get(id)).map(|i| &r.items[*i]).collect();
         if items.is_empty() {
@@ -1662,6 +1732,7 @@ impl App {
 pub const SEVERAL: &str = "Several acts";
 const BAD: Color32 = Color32::from_rgb(235, 120, 105);
 
+// *Everyone Disapproves*
 fn approval(ui: &mut Ui, o: &Outcome) {
     for (who, n) in &o.approval {
         ui.label(RichText::new(format!("{who} {n:+}")).size(12.5).color(if *n > 0 { GOOD } else { BAD }));
@@ -1754,7 +1825,13 @@ impl App {
             let hit = self.seek.as_ref().is_some_and(|x| x.0 == s.shown());
             let look = |t: RichText| {
                 let t = if s.who == "Narrator" { t.italics() } else { t };
-                if playing { t.background_color(Color32::from_rgb(70, 52, 24)) } else if hit { t.background_color(FOUND) } else { t }
+                if playing {
+                    t.background_color(Color32::from_rgb(70, 52, 24))
+                } else if hit {
+                    t.background_color(FOUND)
+                } else {
+                    t
+                }
             };
             let label = self.rich(ui, db, q, &short(&s.text, most), None, look);
             if let Some(l) = label.filter(|_| hit) {
@@ -1819,6 +1896,62 @@ impl App {
         }
     }
 
+    /// One conversation that leads to a step: who, their line, and what to answer.
+    fn way(&mut self, ui: &mut Ui, db: &Db, q: &Quests, at: (usize, usize), t: usize) {
+        let all = q.paths.get(&at).map_or(&[][..], |v| v);
+        let talk = &q.talks[t];
+        ui.add_space(3.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.label("Talk to");
+            if ui.link(RichText::new(&talk.title).strong()).on_hover_text("Read the whole conversation").clicked() {
+                self.visit(Tab::Quests, |o| (o.view, o.talk) = (View::Talks, t));
+            }
+            self.talk_place(ui, q, t);
+        });
+        let mut parts: Vec<usize> = all.iter().filter(|x| x.0 == t).map(|x| talk.part_of(x.1)).collect();
+        parts.dedup();
+        ui.indent(("way", at, t), |ui| {
+            let mut said: Vec<&str> = vec![];
+            for p in parts.iter().take(3).copied() {
+                let part = &talk.parts[p];
+                let mut picks: Vec<&(usize, usize, bool)> = all.iter().filter(|x| x.0 == t && talk.part_of(x.1) == p && !said.contains(&talk.choices[x.1].say.as_str())).collect();
+                picks.dedup_by_key(|x| &talk.choices[x.1].say);
+                if picks.is_empty() {
+                    continue;
+                }
+                match part.scene.last() {
+                    Some(line) => self.said(ui, db, q, line, 160),
+                    None if !part.from.is_empty() => {
+                        ui.label(RichText::new(format!("After you say \"{}\"", short(&part.from[part.from.len() - 1], 90))).color(DIM));
+                    }
+                    None => {}
+                }
+                ui.label(RichText::new(if picks.len() > 1 { "Answer with any of these:" } else { "Answer:" }).size(12.5).color(DIM));
+                for x in picks.iter().take(4) {
+                    let c = &talk.choices[x.1];
+                    said.push(&c.say);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 7.0;
+                        ui.label("•");
+                        ui.label(RichText::new(&c.say).color(Color32::WHITE));
+                        if let Some(roll) = &c.roll {
+                            ui.label(RichText::new(format!("{} {}", if x.2 { "pass" } else { "fail" }, check(roll))).size(12.5).color(GOLD));
+                        }
+                        if !c.only.is_empty() {
+                            ui.label(RichText::new(format!("only for {}", c.only.join(", "))).size(12.5).color(DIM));
+                        }
+                        approval(ui, if x.2 { &c.good } else { &c.bad });
+                    });
+                }
+                if picks.len() > 4 {
+                    ui.label(RichText::new(format!("and {} more, see the whole conversation", picks.len() - 4)).size(12.5).color(DIM));
+                }
+                ui.add_space(4.0);
+            }
+        });
+    }
+
     /// The conversations that lead to a step, and what to say in them.
     fn ways(&mut self, ui: &mut Ui, db: &Db, q: &Quests, at: (usize, usize)) {
         let all = q.paths.get(&at).map_or(&[][..], |v| v);
@@ -1832,61 +1965,20 @@ impl App {
         }
         let mut talks: Vec<usize> = all.iter().map(|x| x.0).collect();
         talks.dedup();
-        for t in talks.iter().take(3).copied() {
-            let talk = &q.talks[t];
-            ui.add_space(3.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                ui.label("Talk to");
-                if ui.link(RichText::new(&talk.title).strong()).on_hover_text("Read the whole conversation").clicked() {
-                    self.visit(Tab::Quests, |o| (o.view, o.talk) = (View::Talks, t));
-                }
-                self.talk_place(ui, q, t);
-            });
-            let mut parts: Vec<usize> = all.iter().filter(|x| x.0 == t).map(|x| talk.part_of(x.1)).collect();
-            parts.dedup();
-            ui.indent(("way", at, t), |ui| {
-                let mut said: Vec<&str> = vec![];
-                for p in parts.iter().take(3).copied() {
-                    let part = &talk.parts[p];
-                    let mut picks: Vec<&(usize, usize, bool)> = all.iter().filter(|x| x.0 == t && talk.part_of(x.1) == p && !said.contains(&talk.choices[x.1].say.as_str())).collect();
-                    picks.dedup_by_key(|x| &talk.choices[x.1].say);
-                    if picks.is_empty() {
-                        continue;
-                    }
-                    match part.scene.last() {
-                        Some(line) => self.said(ui, db, q, line, 160),
-                        None if !part.from.is_empty() => {
-                            ui.label(RichText::new(format!("After you say \"{}\"", short(&part.from[part.from.len() - 1], 90))).color(DIM));
-                        }
-                        None => {}
-                    }
-                    ui.label(RichText::new(if picks.len() > 1 { "Answer with any of these:" } else { "Answer:" }).size(12.5).color(DIM));
-                    for x in picks.iter().take(4) {
-                        let c = &talk.choices[x.1];
-                        said.push(&c.say);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing.x = 7.0;
-                            ui.label("•");
-                            ui.label(RichText::new(&c.say).color(Color32::WHITE));
-                            if let Some(roll) = &c.roll {
-                                ui.label(RichText::new(format!("{} {}", if x.2 { "pass" } else { "fail" }, check(roll))).size(12.5).color(GOLD));
-                            }
-                            if !c.only.is_empty() {
-                                ui.label(RichText::new(format!("only for {}", c.only.join(", "))).size(12.5).color(DIM));
-                            }
-                            approval(ui, if x.2 { &c.good } else { &c.bad });
-                        });
-                    }
-                    if picks.len() > 4 {
-                        ui.label(RichText::new(format!("and {} more, see the whole conversation", picks.len() - 4)).size(12.5).color(DIM));
-                    }
-                    ui.add_space(4.0);
+        if let Some(t) = talks.first() {
+            self.way(ui, db, q, at, *t);
+        }
+        // the others say the same with different hats on
+        if let Some(more) = talks.get(1..talks.len().min(3)).filter(|m| !m.is_empty()) {
+            let name = if more.len() == 1 { "Or in another conversation".to_string() } else { format!("Or in {} other conversations", more.len()) };
+            egui::CollapsingHeader::new(RichText::new(name).size(12.5).color(DIM)).id_salt(("more ways", at)).show(ui, |ui| {
+                for t in more {
+                    self.way(ui, db, q, at, *t);
                 }
             });
         }
         if talks.len() > 3 {
-            ui.label(RichText::new(format!("and {} other conversations, listed at the bottom", talks.len() - 3)).size(12.5).color(DIM));
+            ui.label(RichText::new(format!("and {} other conversations, listed under Conversations", talks.len() - 3)).size(12.5).color(DIM));
         }
     }
 
@@ -1983,73 +2075,77 @@ impl App {
         let matters = |p: &quests::Part| t.choices[p.first..p.first + p.len].iter().any(|c| c.good.matters() || c.bad.matters());
         let shown: Vec<usize> = (0..t.parts.len()).filter(|p| t.parts[*p].len > 0 && (self.every_answer || matters(&t.parts[*p]) || part_sought(&t.parts[*p]))).collect();
         let number = |p: usize| shown.iter().position(|x| *x == p).map(|x| x + 1);
+        let mut flow = self.flow(ui, db, 440.0, 3);
         for p in &shown {
             let part = &t.parts[*p];
             let all = &t.choices[part.first..part.first + part.len];
             let top = all.iter().map(|c| c.good.liked()).max().unwrap_or(0);
-            ui.add_space(14.0);
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("Part {}", number(*p).unwrap_or(0))).strong().size(15.0).color(GOLD));
-                let lines: Vec<_> = part.scene.iter().map(|s| s.line.clone()).collect();
-                if let Some(v) = self.voice.as_ref().filter(|v| lines.iter().filter(|l| v.has.contains(&l.0)).count() > 1)
-                    && sound_button(ui, false, "Play all").clicked()
-                {
-                    v.play(lines);
-                }
-            });
-            if !part.from.is_empty() {
-                let way: Vec<String> = part.from.iter().rev().take(3).rev().map(|f| format!("\"{}\"", short(f, 70))).collect();
-                let more = if part.from.len() > 3 { "... then " } else { "" };
-                ui.label(RichText::new(format!("You get here by saying {more}{}", way.join(", then "))).size(12.5).color(DIM));
-            }
-            for line in &part.scene {
-                self.said(ui, db, q, line, usize::MAX);
-            }
-            ui.add_space(4.0);
-            for (i, c) in all.iter().enumerate() {
-                let big = c.good.matters() || c.bad.matters();
-                if !big && !self.every_answer && !sought(c) {
-                    continue;
-                }
-                ui.indent(("choice", part.first + i), |ui| {
-                    ui.add_space(4.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("You:").strong().color(Color32::from_rgb(140, 190, 240)));
-                        let hit = self.seek.as_ref().is_some_and(|x| x.0 == format!("You: {}", c.say));
-                        let say = RichText::new(&c.say).strong().color(Color32::WHITE);
-                        let label = ui.label(if hit { say.background_color(FOUND) } else { say });
-                        if hit {
-                            self.found_line(&label);
-                        }
-                        if let Some(r) = &c.roll {
-                            ui.label(RichText::new(check(r)).size(12.5).color(GOLD));
-                        }
-                        if !c.only.is_empty() {
-                            ui.label(RichText::new(format!("only for {}", c.only.join(", "))).size(12.5).color(DIM));
-                        }
-                        if all.len() > 1 && top > 0 && c.good.liked() == top {
-                            ui.label(RichText::new("most approval").size(12.5).color(GOOD));
-                        }
-                    });
-                    if !c.needs.is_empty() {
-                        ui.label(RichText::new(format!("Only shows up if: {}", c.needs.join("; "))).size(12.5).color(DIM));
-                    }
-                    if c.roll.is_some() {
-                        ui.label(RichText::new("If you pass").size(12.5).color(GOOD));
-                        ui.indent("pass", |ui| self.outcome(ui, db, q, &c.good, &number));
-                        ui.label(RichText::new("If you fail").size(12.5).color(BAD));
-                        ui.indent("fail", |ui| self.outcome(ui, db, q, &c.bad, &number));
-                    } else {
-                        self.outcome(ui, db, q, &c.good, &number);
+            flow.part(ui, |ui| {
+                ui.add_space(14.0);
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("Part {}", number(*p).unwrap_or(0))).strong().size(15.0).color(GOLD));
+                    let lines: Vec<_> = part.scene.iter().map(|s| s.line.clone()).collect();
+                    if let Some(v) = self.voice.as_ref().filter(|v| lines.iter().filter(|l| v.has.contains(&l.0)).count() > 1)
+                        && sound_button(ui, false, "Play all").clicked()
+                    {
+                        v.play(lines);
                     }
                 });
-            }
-            let hidden = all.iter().filter(|c| !c.good.matters() && !c.bad.matters()).count();
-            if hidden > 0 && !self.every_answer {
-                ui.label(RichText::new(format!("{hidden} other {} nothing", if hidden == 1 { "answer changes" } else { "answers change" })).size(12.5).color(DIM));
-            }
+                if !part.from.is_empty() {
+                    let way: Vec<String> = part.from.iter().rev().take(3).rev().map(|f| format!("\"{}\"", short(f, 70))).collect();
+                    let more = if part.from.len() > 3 { "... then " } else { "" };
+                    ui.label(RichText::new(format!("You get here by saying {more}{}", way.join(", then "))).size(12.5).color(DIM));
+                }
+                for line in &part.scene {
+                    self.said(ui, db, q, line, usize::MAX);
+                }
+                ui.add_space(4.0);
+                for (i, c) in all.iter().enumerate() {
+                    let big = c.good.matters() || c.bad.matters();
+                    if !big && !self.every_answer && !sought(c) {
+                        continue;
+                    }
+                    ui.indent(("choice", part.first + i), |ui| {
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new("You:").strong().color(Color32::from_rgb(140, 190, 240)));
+                            let hit = self.seek.as_ref().is_some_and(|x| x.0 == format!("You: {}", c.say));
+                            let say = RichText::new(&c.say).strong().color(Color32::WHITE);
+                            let label = ui.label(if hit { say.background_color(FOUND) } else { say });
+                            if hit {
+                                self.found_line(&label);
+                            }
+                            if let Some(r) = &c.roll {
+                                ui.label(RichText::new(check(r)).size(12.5).color(GOLD));
+                            }
+                            if !c.only.is_empty() {
+                                ui.label(RichText::new(format!("only for {}", c.only.join(", "))).size(12.5).color(DIM));
+                            }
+                            if all.len() > 1 && top > 0 && c.good.liked() == top {
+                                ui.label(RichText::new("most approval").size(12.5).color(GOOD));
+                            }
+                        });
+                        if !c.needs.is_empty() {
+                            ui.label(RichText::new(format!("Only shows up if: {}", c.needs.join("; "))).size(12.5).color(DIM));
+                        }
+                        if c.roll.is_some() {
+                            ui.label(RichText::new("If you pass").size(12.5).color(GOOD));
+                            ui.indent("pass", |ui| self.outcome(ui, db, q, &c.good, &number));
+                            ui.label(RichText::new("If you fail").size(12.5).color(BAD));
+                            ui.indent("fail", |ui| self.outcome(ui, db, q, &c.bad, &number));
+                        } else {
+                            self.outcome(ui, db, q, &c.good, &number);
+                        }
+                    });
+                }
+                let hidden = all.iter().filter(|c| !c.good.matters() && !c.bad.matters()).count();
+                if hidden > 0 && !self.every_answer {
+                    ui.label(RichText::new(format!("{hidden} other {} nothing", if hidden == 1 { "answer changes" } else { "answers change" })).size(12.5).color(DIM));
+                }
+            });
         }
+        flow.finish(ui);
         ui.add_space(12.0);
         ui.label(RichText::new("Replies can differ with your race, class and what you did before. This shows the usual ones").size(12.5).color(DIM));
         Self::id_line(ui, &t.id);
@@ -2060,25 +2156,30 @@ impl App {
         let Some((act, area)) = areas.get(self.open.area) else { return };
         self.title(ui, db, if area.is_empty() { "Elsewhere" } else { area }, "", Color32::WHITE, if act.is_empty() { SEVERAL } else { act });
         let timers: Vec<_> = advice::TIMERS.iter().filter(|t| region(t.0) == (area.as_str(), *act)).collect();
+        let mut flow = self.flow(ui, db, 420.0, 3);
         if !timers.is_empty() {
-            heading(ui, "On a timer");
-            for (_, quest, t) in timers {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(format!("• {t}"));
-                    if let Some(x) = q.quest(quest).map(|i| &q.quests[i])
-                        && ui.link(RichText::new(&x.title).size(12.5)).clicked()
-                    {
-                        self.visit(Tab::Quests, |o| (o.view, o.quest) = (View::Quests, Some(x.id.clone())));
-                    }
-                });
-            }
-            ui.label(RichText::new("Timers are from bg3.wiki").size(12.5).color(DIM));
+            flow.part(ui, |ui| {
+                heading(ui, "On a timer");
+                for (_, quest, t) in timers {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(format!("• {t}"));
+                        if let Some(x) = q.quest(quest).map(|i| &q.quests[i])
+                            && ui.link(RichText::new(&x.title).size(12.5)).clicked()
+                        {
+                            self.visit(Tab::Quests, |o| (o.view, o.quest) = (View::Quests, Some(x.id.clone())));
+                        }
+                    });
+                }
+                ui.label(RichText::new("Timers are from bg3.wiki").size(12.5).color(DIM));
+            });
         }
         let extras: Vec<_> = q.extras.iter().filter(|e| e.act == *act && e.region == *area).collect();
-        if !extras.is_empty() {
-            heading(ui, "Never in your journal");
-            ui.label(RichText::new("The game pays for these without saying so. The wording is mostly the developers' own notes").size(12.5).color(DIM));
-            for e in extras {
+        for (n, e) in extras.into_iter().enumerate() {
+            flow.part(ui, |ui| {
+                if n == 0 {
+                    heading(ui, "Never in your journal");
+                    ui.label(RichText::new("The game pays for these without saying so. The wording is mostly the developers' own notes").size(12.5).color(DIM));
+                }
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(&e.text).strong());
@@ -2088,14 +2189,15 @@ impl App {
                 });
                 let s = &q.quests[e.at.0].steps[e.at.1];
                 if e.rewards.is_empty() && s.causes.is_empty() && !q.paths.contains_key(&e.at) {
-                    continue;
+                    return;
                 }
                 ui.indent(("extra", e.at), |ui| {
                     self.rewards(ui, db, &e.rewards);
                     self.ways(ui, db, q, e.at);
                 });
-            }
+            });
         }
+        flow.finish(ui);
     }
 }
 

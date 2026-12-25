@@ -17,6 +17,7 @@ const PLACE: Color32 = Color32::from_rgb(130, 200, 190);
 const CREATURE: Color32 = Color32::from_rgb(224, 172, 140);
 
 /// Names of areas and maps that are ordinary words, or say nothing about where.
+// place names so vague that linking them would start a fight
 const VAGUE: [&str; 13] = ["Campsite", "Camp", "Basement", "Attic", "Forest", "Wilderness", "Foundation", "Jungle", "Refectory", "Submersible", "Upper City", "Camp Farm", "Under Chamber"];
 
 #[derive(Clone, PartialEq, Debug)]
@@ -47,6 +48,7 @@ pub struct Links {
 }
 
 /// (start, end, starts a sentence) of every word, without "'s"
+// chops sentences into words with a tiny axe
 fn tokens(s: &str) -> Vec<(usize, usize, bool)> {
     let mut out = vec![];
     let mut first = true;

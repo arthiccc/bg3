@@ -7,6 +7,7 @@ mod builds;
 mod calc;
 mod db;
 mod essentials;
+mod flow;
 mod fuzzy;
 mod home;
 mod journal;
@@ -43,6 +44,7 @@ const GOLD: Color32 = Color32::from_rgb(222, 184, 110);
 const DIM: Color32 = Color32::from_gray(150);
 const GOOD: Color32 = Color32::from_rgb(120, 210, 130);
 
+// it begins
 pub fn run() -> eframe::Result {
     // debug builds only, for screenshots of long pages
     let tall = if cfg!(debug_assertions) { std::env::var("BG3_TALL").ok().and_then(|t| t.parse().ok()) } else { None }.unwrap_or(820.0);
@@ -350,6 +352,7 @@ impl App {
         app
     }
 
+    // off goes the thread, into the paks. it has a lantern and a bad feeling
     fn load(&mut self, ctx: &egui::Context) {
         let (tx, rx) = channel();
         let (path, ctx) = (PathBuf::from(self.path.trim().trim_matches('"')), ctx.clone());
@@ -534,6 +537,7 @@ impl App {
         (self.linked, self.reveal) = (true, true);
     }
 
+    // F8, but for browsing
     fn go_back(&mut self) {
         if let Some(s) = self.back.pop() {
             self.forward.push(self.stop());

@@ -8,6 +8,7 @@ pub enum Edge {
 }
 
 /// (chance to hit, chance to crit). A 1 always misses, a crit always hits.
+// 95% to hit means you will miss. The maths below is correct and also a liar
 pub fn chances(bonus: i32, ac: i32, crit_from: i32, edge: Edge) -> (f64, f64) {
     let at_least = |n: i32| {
         let p = (21 - n.clamp(2, 21)) as f64 / 20.0;
@@ -22,6 +23,7 @@ pub fn chances(bonus: i32, ac: i32, crit_from: i32, edge: Edge) -> (f64, f64) {
 }
 
 /// Per attack. Dice are rolled twice on a crit, flat bonuses aren't.
+// no goblins were averaged in the making of this function. they were rounded down
 pub fn per_attack(dice: f64, flat: f64, hit: f64, crit: f64) -> f64 {
     hit * (dice + flat).max(0.0) + crit * dice
 }

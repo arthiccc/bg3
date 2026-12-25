@@ -581,6 +581,7 @@ impl Db {
     }
 }
 
+// alphabetical, because the goblins unionised
 fn sort_creatures(v: &mut [Creature]) {
     v.sort_by(|a, b| a.unnamed.cmp(&b.unnamed).then(a.name.cmp(&b.name)).then(a.id.cmp(&b.id)));
 }
@@ -606,6 +607,7 @@ fn rules(stats: Stats, c: &Common) -> Rules {
 }
 
 /// The spell inside "UnlockSpell(Target_X, ...)".
+// some items teach you spells. some spells teach you regret
 fn unlocked(boosts: &str) -> Vec<String> {
     text::split(boosts, ';')
         .into_iter()

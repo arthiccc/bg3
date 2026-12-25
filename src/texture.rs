@@ -51,6 +51,7 @@ pub fn dxt5(b: &[u8], w: usize, h: usize) -> Result<Vec<[u8; 4]>, String> {
 }
 
 /// The game's interface pictures, which are BC7.
+// BC7 has eight modes. seven of them are spite
 pub fn bc7(b: &[u8]) -> Result<Level, String> {
     if b.get(..4) != Some(b"DDS ") || b.get(84..88) != Some(b"DX10") || !matches!(u32_at(b, 128)?, 97..=99) {
         return Err("not a BC7 texture".into());
@@ -102,6 +103,7 @@ fn blocks(b: &[u8], w: usize, h: usize, kind: u8) -> Vec<[u8; 4]> {
 }
 
 /// One 4x4 block. `kind` is the number in DXT1, DXT3 or DXT5.
+// 16 pixels in a trenchcoat pretending to be a picture
 fn decode_block(b: &[u8], kind: u8) -> [[u8; 4]; 16] {
     let c = &b[b.len() - 8..];
     let (c0, c1) = (u16::from_le_bytes([c[0], c[1]]), u16::from_le_bytes([c[2], c[3]]));

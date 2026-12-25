@@ -7,6 +7,7 @@ use eframe::egui::{self, Align2, Color32, FontId, Key, Modifiers, RichText, Sens
 
 use crate::builds::{BUILDS, Build};
 use crate::db::{Class, Db, Rules, Spell};
+use crate::flow::Flow;
 use crate::pages::{ABILITIES, heading, minmax_name, modifier, rank, spell_rows};
 use crate::{App, DIM, GOLD, GOOD};
 
@@ -60,7 +61,13 @@ fn class_at<'a>(db: &'a Db, class: &str, sub: &str) -> Vec<&'a Class> {
 }
 
 fn of_spell(s: &Spell, choose: bool) -> Gain {
-    let kind = if s.school.is_empty() { "Action".to_string() } else if s.level == 0 { "Cantrip".into() } else { format!("Level {} spell", s.level) };
+    let kind = if s.school.is_empty() {
+        "Action".to_string()
+    } else if s.level == 0 {
+        "Cantrip".into()
+    } else {
+        format!("Level {} spell", s.level)
+    };
     Gain { name: s.name.clone(), kind, icon: s.icon.clone(), text: s.text.clone(), how: String::new(), choose, spell: Some(s.id.clone()), key: Some(format!("Spells/{}", s.id)) }
 }
 
@@ -92,7 +99,10 @@ pub fn gains(db: &Db, r: &Rules, b: &Build, level: u32) -> Vec<Gain> {
         // from the lists of this class first, then of the ones before it
         let found = (1..=level).rev().filter_map(|l| b.step(l)).find_map(|(class, sub, n)| {
             class_at(db, class, sub).into_iter().flat_map(|c| &c.levels).filter(|l| l.level <= n).find_map(|l| {
-                l.picks.iter().find_map(|(what, ids)| ids.iter().filter_map(|id| by_id(db, r, id, true)).find(|g| g.name == *name).map(|g| (what.clone(), g))).or_else(|| l.passives.iter().filter_map(|id| by_id(db, r, id, true)).find(|g| g.name == *name).map(|g| (String::new(), g)))
+                l.picks
+                    .iter()
+                    .find_map(|(what, ids)| ids.iter().filter_map(|id| by_id(db, r, id, true)).find(|g| g.name == *name).map(|g| (what.clone(), g)))
+                    .or_else(|| l.passives.iter().filter_map(|id| by_id(db, r, id, true)).find(|g| g.name == *name).map(|g| (String::new(), g)))
             })
         });
         if let Some((_, g)) = found {
@@ -111,6 +121,7 @@ pub fn gains(db: &Db, r: &Rules, b: &Build, level: u32) -> Vec<Gain> {
 }
 
 /// Ability scores once the feats up to a level are in.
+// CHA 8 and still talking to people about this app
 pub fn scores(b: &Build, level: u32) -> [i32; 6] {
     let mut s = b.scores;
     for part in b.feats.iter().filter(|f| f.0 <= level).flat_map(|f| f.2.split(", ")) {
@@ -130,48 +141,70 @@ impl App {
         if self.plan.build != n {
             self.plan = Plan { build: n, part: self.plan.part, ..Plan::default() };
         }
+        let honour = self.f.honour;
         self.title(ui, db, b.who, "", Color32::WHITE, &format!("{} · {}", b.title, minmax_name(b)));
         ui.label(b.pitch);
         ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            for (p, name) in [(Part::Levels, "Level up"), (Part::Gear, "Gear"), (Part::Damage, "Damage"), (Part::Play, "How to play")] {
-                if ui.add(egui::Button::selectable(self.plan.part == p, RichText::new(name).size(15.0)).min_size(vec2(96.0, 28.0))).clicked() {
-                    self.plan.part = p;
+        // with room for three columns there's nothing left to hide behind tabs
+        let mut flow = self.flow(ui, db, 400.0, 3);
+        let whole = flow.columns >= 3;
+        if !whole {
+            ui.horizontal(|ui| {
+                for (p, name) in [(Part::Levels, "Level up"), (Part::Gear, "Gear"), (Part::Damage, "Damage"), (Part::Play, "How to play")] {
+                    if ui.add(egui::Button::selectable(self.plan.part == p, RichText::new(name).size(15.0)).min_size(vec2(96.0, 28.0))).clicked() {
+                        self.plan.part = p;
+                    }
                 }
+            });
+            ui.add_space(6.0);
+            // the tabs came after the columns were measured, so measure again
+            flow = Flow::new(ui, (n, self.plan.part as u8, db.places.is_some(), honour), 400.0, 2);
+        }
+        let open = |app: &App, p: Part| whole || app.plan.part == p;
+        if open(self, Part::Levels) {
+            if whole {
+                flow.part(ui, |ui| self.level_up(ui, db, r, b));
+            } else {
+                self.level_up(ui, db, r, b);
+                return;
             }
-        });
-        ui.add_space(6.0);
-        match self.plan.part {
-            Part::Levels => self.level_up(ui, db, r, b),
-            Part::Gear => {
-                for (act, names) in b.gear {
-                    heading(ui, &format!("Act {act}"));
+        }
+        if open(self, Part::Play) {
+            flow.part(ui, |ui| {
+                heading(ui, "How to play");
+                for p in b.play {
+                    ui.label(format!("• {p}"));
+                    ui.add_space(3.0);
+                }
+            });
+        }
+        if open(self, Part::Gear) {
+            for (n, (act, names)) in b.gear.iter().enumerate() {
+                flow.part(ui, |ui| {
+                    heading(ui, &format!("Gear in act {act}"));
                     for name in *names {
                         if let Some(i) = db.normal.items.iter().find(|i| i.name == *name && !i.spare) {
                             ui.horizontal(|ui| self.item_link(ui, db, i));
                         }
                     }
-                }
-                ui.add_space(8.0);
-                ui.label(RichText::new("Point at an item to see what it does. The best weapons are under Damage").color(DIM));
-            }
-            Part::Damage => {
-                if self.ranks.as_ref().is_none_or(|k| k.build != n || k.ac != self.attack.ac) {
-                    self.ranks = Some(rank(db, db.places.as_ref(), n, self.attack.ac));
-                }
-                // taken out while links below change the app
-                let Some(k) = self.ranks.take() else { return };
-                self.rank_tables(ui, db, b, &k);
-                self.ranks = Some(k);
-            }
-            Part::Play => {
-                ui.add_space(6.0);
-                for p in b.play {
-                    ui.label(format!("• {p}"));
-                    ui.add_space(3.0);
-                }
+                    if n + 1 == b.gear.len() {
+                        ui.label(RichText::new("Point at an item to see what it does").small().color(DIM));
+                    }
+                });
             }
         }
+        if open(self, Part::Damage) {
+            if self.ranks.as_ref().is_none_or(|k| k.build != n || k.ac != self.attack.ac) {
+                self.ranks = Some(rank(db, db.places.as_ref(), n, self.attack.ac));
+            }
+            // taken out while links below change the app, put back after.
+            // Indiana Jones and the bag of sand, but it's an Option
+            if let Some(k) = self.ranks.take() {
+                self.rank_tables(ui, &mut flow, db, b, &k);
+                self.ranks = Some(k);
+            }
+        }
+        flow.finish(ui);
     }
 
     fn level_up(&mut self, ui: &mut Ui, db: &Db, r: &Rules, b: &Build) {
@@ -196,7 +229,7 @@ impl App {
         let Some((class, sub, at)) = b.step(level) else { return };
         let all = &every[level as usize - 1];
 
-        egui::Frame::new().fill(Color32::from_rgb(24, 20, 19)).stroke(Stroke::new(1.0, EDGE)).corner_radius(6.0).inner_margin(16.0).show(ui, |ui| {
+        egui::Frame::new().fill(Color32::from_rgb(24, 20, 19)).stroke(Stroke::new(1.0, EDGE)).corner_radius(6.0).inner_margin(14.0).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.vertical_centered(|ui| {
                 ui.label(RichText::new(format!("Level {level}")).size(24.0).strong().color(Color32::from_rgb(244, 222, 180)));
@@ -250,7 +283,7 @@ impl App {
                     ui.label(RichText::new(l.to_string()).strong().color(GOLD));
                     ui.label(format!("{class} {at}"));
                     ui.horizontal_wrapped(|ui| {
-                        ui.set_width(560.0);
+                        ui.set_width(ui.available_width().clamp(160.0, 700.0));
                         for (i, g) in every[l as usize - 1].iter().enumerate().filter(|x| x.1.choose) {
                             let how = if g.how.is_empty() { String::new() } else { format!(" ({})", g.how) };
                             if ui.link(RichText::new(format!("{}{how}", g.name)).color(GOOD)).on_hover_ui(|ui| tip(ui, g)).clicked() {
@@ -278,7 +311,13 @@ impl App {
                 let on = l == level;
                 let p = ui.painter();
                 let c = rect.center_top() + vec2(0.0, 21.0);
-                let ring = if on { Color32::from_rgb(255, 214, 130) } else if hit.hovered() { GOLD } else { EDGE };
+                let ring = if on {
+                    Color32::from_rgb(255, 214, 130)
+                } else if hit.hovered() {
+                    GOLD
+                } else {
+                    EDGE
+                };
                 p.circle(c, size, if on { Color32::from_rgb(96, 34, 34) } else { Color32::from_rgb(34, 28, 26) }, Stroke::new(if on { 2.5 } else { 1.5 }, ring));
                 p.text(c, Align2::CENTER_CENTER, l, FontId::proportional(16.0), if on { Color32::WHITE } else { Color32::from_gray(200) });
                 p.text(rect.center_bottom(), Align2::CENTER_BOTTOM, class, FontId::proportional((w / 4.6).clamp(8.5, 11.5)), if on { GOLD } else { DIM });
@@ -316,8 +355,20 @@ impl App {
 
     fn tile(&self, ui: &mut Ui, db: &Db, g: &Gain, on: bool) -> bool {
         let (rect, hit) = ui.allocate_exact_size(vec2(92.0, 100.0), Sense::click());
-        let edge = if on { Color32::from_rgb(255, 214, 130) } else if g.choose { GOOD.gamma_multiply(0.7) } else { EDGE };
-        let fill = if on { Color32::from_rgb(70, 44, 26) } else if hit.hovered() { Color32::from_rgb(52, 42, 36) } else { Color32::from_rgb(34, 28, 26) };
+        let edge = if on {
+            Color32::from_rgb(255, 214, 130)
+        } else if g.choose {
+            GOOD.gamma_multiply(0.7)
+        } else {
+            EDGE
+        };
+        let fill = if on {
+            Color32::from_rgb(70, 44, 26)
+        } else if hit.hovered() {
+            Color32::from_rgb(52, 42, 36)
+        } else {
+            Color32::from_rgb(34, 28, 26)
+        };
         ui.painter().rect(rect, 5.0, fill, Stroke::new(if on { 2.0 } else { 1.0 }, edge), StrokeKind::Inside);
         let pic = egui::Rect::from_center_size(rect.center_top() + vec2(0.0, 33.0), vec2(48.0, 48.0));
         if db.icons.contains_key(&g.icon) {
@@ -375,6 +426,7 @@ fn tip(ui: &mut Ui, g: &Gain) {
 }
 
 /// A thin gold line that fades out at both ends.
+// a gold line that fades out at both ends, like every campaign ever scheduled by adults
 pub fn line(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 17.0), Sense::hover());
     let (c, half) = (rect.center(), rect.width() / 2.0);

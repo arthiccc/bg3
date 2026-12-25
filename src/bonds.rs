@@ -18,6 +18,8 @@ const fn bond(a: &'static str, b: &'static str, b_is: &'static str, a_is: &'stat
     Bond { a, b, b_is, a_is, act, proof }
 }
 
+// 59 relationships and at least 40 of them need therapy
+// (Raphael has offered. do not sign it)
 pub const BONDS: &[Bond] = &[
     bond("Isobel", "Ketheric Thorm", "father", "daughter", "Act 2", "Ketheric Thorm is - was - my father"),
     bond("Isobel", "Nightsong", "love of her life", "love of her life", "Act 2", "the love of my eternal life"),

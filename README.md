@@ -44,7 +44,7 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust). built w
 
 ![map](docs/map.png)
 
-![quest page](docs/quest.png)
+![quest page](docs/quest-page.png)
 
 ![essentials](docs/essentials.png)
 

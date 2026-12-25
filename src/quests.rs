@@ -53,6 +53,7 @@ pub struct Said {
 
 /// A developer's note about a flag, as something to read. Empty when it only
 /// means something to them.
+// developers' notes, washed and dressed for company. one just said "???". same
 fn tidy(s: &str) -> String {
     let mut s = s.trim();
     // "When: ... What: ..." is a note about the note
@@ -115,6 +116,7 @@ impl Outcome {
             }
         }
     }
+    // Lae'zel disapproves of this function. Astarion approves for the wrong reasons
     pub fn liked(&self) -> i32 {
         self.approval.iter().map(|a| a.1).sum()
     }
@@ -360,6 +362,8 @@ const SPEAKERS: [(&str, &str); 27] = [
     ("fe5d80ce-e06e-e5ae-8c81-fa926c2626d7", "Dribbles the Clown"),
 ];
 
+// every conversation in the game, read in seconds, by something that will never
+// be invited to camp
 pub fn load(paks: &Paks, c: &Common, known_items: &HashSet<String>, tables: &Tables, names: &HashMap<String, Person>) -> Quests {
     let mut out = Quests::default();
     let mut warnings = vec![];
@@ -690,6 +694,7 @@ fn items(d: &Drops, known: &HashSet<String>) -> Vec<(String, f64)> {
 }
 
 /// "(FLAG)DEN_Hideout_Event_Thanked_1234..." -> "Hideout Thanked"
+// a flag is a boolean with a guid, a dream, and no friends
 fn flag_name(line: &str, guid: &str) -> String {
     let before = line.split(guid).next().unwrap_or("").trim_end_matches('_');
     let name = before.rsplit(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or("");

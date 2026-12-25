@@ -20,6 +20,7 @@ const BORDER: usize = 8;
 /// Kept around each tile so that edges blend without a seam.
 const EDGE: usize = 1;
 const PAGE: u64 = 1 << 20;
+// tiles kept in memory. number 701 knows what it did
 const KEEP: usize = 700;
 
 /// Where an image sits in its tile set, in pixels.
@@ -147,6 +148,7 @@ fn walk(b: &[u8], mut at: usize, end: usize, depth: u32, out: &mut HashMap<Strin
 }
 
 /// FastLZ, both of its levels.
+// a decompressor written at the speed of regret
 fn fastlz(b: &[u8], size: usize) -> Result<Vec<u8>, String> {
     let bad = || "broken tile".to_string();
     let first = *b.first().ok_or_else(bad)?;
@@ -369,6 +371,7 @@ impl Tiles {
 }
 
 /// The part of a tile's texture without its edge.
+// 8 pixels of border on every side, so the tiles can have personal space
 pub fn uv() -> egui::Rect {
     let side = (TILE as usize + 2 * EDGE) as f32;
     let e = EDGE as f32 / side;

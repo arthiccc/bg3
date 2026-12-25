@@ -4,6 +4,7 @@
 use eframe::egui::{self, Color32, FontId, Key, Modifiers, RichText, Sense, Shape, Stroke, Ui, pos2, vec2};
 
 use crate::db::Db;
+use crate::flow::{Flow, fits};
 use crate::levelup::{EDGE, line};
 use crate::links::markers;
 use crate::pages::{SEVERAL, heading};
@@ -14,6 +15,8 @@ use crate::{App, DIM, GOLD, GOOD, Tab, advice};
 type Spot = (String, usize, (i32, i32));
 
 const DONE: &str = "Completed";
+/// The least a column of a quest can be.
+const NARROW: f32 = 390.0;
 const PAPER: Color32 = Color32::from_rgb(24, 20, 19);
 const WARN: Color32 = Color32::from_rgb(240, 190, 110);
 
@@ -52,6 +55,7 @@ fn shown_name(group: &str) -> &str {
     }
 }
 
+// a square, but it has seen things
 fn diamond(c: egui::Pos2, r: f32, fill: Color32, edge: Color32) -> Shape {
     Shape::convex_polygon(vec![c - vec2(r, 0.0), c - vec2(0.0, r), c + vec2(r, 0.0), c + vec2(0.0, r)], fill, Stroke::new(1.2, edge))
 }
@@ -121,9 +125,7 @@ impl App {
     /// The list on the left.
     pub fn quest_log(&mut self, ui: &mut Ui, q: &Quests) {
         let reveal = std::mem::take(&mut self.reveal);
-        if reveal
-            && let Some(x) = self.open.quest.as_ref().and_then(|id| q.quest(id)).map(|n| &q.quests[n])
-        {
+        if reveal && let Some(x) = self.open.quest.as_ref().and_then(|id| q.quest(id)).map(|n| &q.quests[n]) {
             let name = if self.done.contains(&x.id) { DONE } else { group(x) };
             self.closed.remove(name);
         }
@@ -188,7 +190,13 @@ impl App {
                         // the act only says something where a heading has several
                         let act = (place(group(x)) < 3 || done) && x.act.starts_with("Act") && self.f.act.is_empty();
                         let room = rect.right() - left - 14.0 - if act { 48.0 } else { 6.0 };
-                        let color = if on { Color32::WHITE } else if done { DIM } else { Color32::from_gray(222) };
+                        let color = if on {
+                            Color32::WHITE
+                        } else if done {
+                            DIM
+                        } else {
+                            Color32::from_gray(222)
+                        };
                         let mut job = egui::text::LayoutJob::simple_singleline(x.title.clone(), FontId::proportional(14.0), color);
                         job.wrap = egui::text::TextWrapping::truncate_at_width(room);
                         let text = ui.painter().layout_job(job);
@@ -271,79 +279,112 @@ impl App {
                     }
                 });
             }
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                let mut parts = vec![(Part::Journal, "Journal".to_string())];
-                if tip.is_some() {
-                    parts.push((Part::Best, "Best outcome".into()));
-                }
-                if !ends.is_empty() || !lost.is_empty() {
-                    parts.push((Part::Endings, format!("Endings ({})", ends.len() + lost.len())));
-                }
-                if !talks.is_empty() {
-                    parts.push((Part::Talks, format!("Conversations ({})", talks.len())));
-                }
-                if !who.is_empty() {
-                    parts.push((Part::People, format!("People ({})", who.len())));
-                }
-                for (p, name) in parts {
-                    if ui.add(egui::Button::selectable(self.quest_part.1 == p, RichText::new(name).size(15.0)).min_size(vec2(100.0, 28.0))).clicked() {
-                        self.quest_part.1 = p;
-                    }
-                }
-            });
-            line(ui);
-            match self.quest_part.1 {
-                Part::Journal => self.objective_list(ui, db, q, n, &along, &spots),
-                Part::Best => {
-                    let Some(a) = tip else { return };
-                    for s in a.best.iter().filter_map(|b| x.steps.iter().find(|s| s.id == *b)) {
-                        ui.horizontal_wrapped(|ui| self.rich(ui, db, q, &s.text, Some(n), |t| t.size(15.0).strong().color(GOOD)));
-                    }
-                    ui.horizontal_wrapped(|ui| self.rich(ui, db, q, a.why, Some(n), |t| t));
-                    if !a.how.is_empty() {
-                        heading(ui, "How to get it");
-                    }
-                    for h in a.how {
-                        bullet(ui, |ui| {
-                            ui.horizontal_wrapped(|ui| self.rich(ui, db, q, h, Some(n), |t| t));
-                        });
-                    }
-                    if !a.other.is_empty() {
-                        heading(ui, "The other way");
-                        ui.horizontal_wrapped(|ui| self.rich(ui, db, q, a.other, Some(n), |t| t));
-                    }
-                }
-                Part::Endings => {
-                    for i in &ends {
-                        self.step(ui, db, q, (n, *i), best(&x.steps[*i]));
-                        ui.add_space(6.0);
-                    }
-                    if !lost.is_empty() {
-                        heading(ui, "If you leave it");
-                        for i in &lost {
-                            self.step(ui, db, q, (n, *i), false);
+            ui.add_space(6.0);
+            let mut parts = vec![(Part::Journal, "Journal".to_string())];
+            if tip.is_some() {
+                parts.push((Part::Best, "Best outcome".into()));
+            }
+            if !ends.is_empty() || !lost.is_empty() {
+                parts.push((Part::Endings, format!("Endings ({})", ends.len() + lost.len())));
+            }
+            if !talks.is_empty() {
+                parts.push((Part::Talks, format!("Conversations ({})", talks.len())));
+            }
+            if !who.is_empty() {
+                parts.push((Part::People, format!("People ({})", who.len())));
+            }
+            // one page when it fits next to each other, tabs when it doesn't
+            let whole = fits(ui.available_width(), NARROW, 2) > 1;
+            if !whole {
+                ui.horizontal_wrapped(|ui| {
+                    for (p, name) in &parts {
+                        if ui.add(egui::Button::selectable(self.quest_part.1 == *p, RichText::new(name).size(15.0)).min_size(vec2(100.0, 28.0))).clicked() {
+                            self.quest_part.1 = *p;
                         }
                     }
-                }
-                Part::People => {
-                    ui.label(RichText::new("Point at someone to see who they are, click to read more").color(DIM));
-                    ui.add_space(6.0);
-                    self.people_row(ui, q, &who);
-                }
-                Part::Talks => {
-                    ui.label(RichText::new("What you say in these decides how it goes").color(DIM));
-                    ui.add_space(4.0);
-                    for t in &talks {
-                        self.talk_link(ui, q, *t);
-                        ui.add_space(3.0);
-                    }
+                });
+            }
+            line(ui);
+            let part = self.quest_part.1;
+            let mut flow = Flow::new(ui, (&x.id, self.spoilers, whole || part == Part::Journal, whole, db.places.is_some()), NARROW, 3);
+            for (p, name) in parts.iter().filter(|x| whole || x.0 == part) {
+                match p {
+                    Part::Journal => self.objective_list(ui, &mut flow, db, q, n, &along, &spots),
+                    Part::Best => flow.part(ui, |ui| {
+                        self.maybe(ui, whole, (id, "best"), "Best outcome", |app, ui| {
+                            let Some(a) = tip else { return };
+                            for s in a.best.iter().filter_map(|b| x.steps.iter().find(|s| s.id == *b)) {
+                                ui.horizontal_wrapped(|ui| app.rich(ui, db, q, &s.text, Some(n), |t| t.size(15.0).strong().color(GOOD)));
+                            }
+                            ui.horizontal_wrapped(|ui| app.rich(ui, db, q, a.why, Some(n), |t| t));
+                            if !a.how.is_empty() {
+                                heading(ui, "How to get it");
+                            }
+                            for h in a.how {
+                                bullet(ui, |ui| {
+                                    ui.horizontal_wrapped(|ui| app.rich(ui, db, q, h, Some(n), |t| t));
+                                });
+                            }
+                            if !a.other.is_empty() {
+                                heading(ui, "The other way");
+                                ui.horizontal_wrapped(|ui| app.rich(ui, db, q, a.other, Some(n), |t| t));
+                            }
+                        });
+                    }),
+                    Part::Endings => flow.part(ui, |ui| {
+                        self.maybe(ui, whole, (id, "ends"), name, |app, ui| {
+                            for i in &ends {
+                                app.step(ui, db, q, (n, *i), best(&x.steps[*i]));
+                                ui.add_space(6.0);
+                            }
+                            if !lost.is_empty() {
+                                heading(ui, "If you leave it");
+                                for i in &lost {
+                                    app.step(ui, db, q, (n, *i), false);
+                                }
+                            }
+                        });
+                    }),
+                    Part::People => flow.part(ui, |ui| {
+                        if whole {
+                            heading(ui, name);
+                        }
+                        ui.label(RichText::new("Point at someone to see who they are, click to read more").small().color(DIM));
+                        ui.add_space(4.0);
+                        self.people_row(ui, q, &who);
+                    }),
+                    Part::Talks => flow.part(ui, |ui| {
+                        if whole {
+                            heading(ui, name);
+                        }
+                        ui.label(RichText::new("What you say in these decides how it goes").small().color(DIM));
+                        ui.add_space(4.0);
+                        for t in &talks {
+                            self.talk_link(ui, q, *t);
+                            ui.add_space(3.0);
+                        }
+                    }),
                 }
             }
+            flow.finish(ui);
         });
         ui.add_space(8.0);
         self.sound_bar(ui);
         Self::id_line(ui, id);
+    }
+
+    /// Something that gives the story away. On a page with everything on it,
+    /// it stays shut until it's clicked. Behind a tab, the tab was the click.
+    fn maybe(&mut self, ui: &mut Ui, shut: bool, id: impl std::hash::Hash + std::fmt::Debug, name: &str, body: impl FnOnce(&mut App, &mut Ui)) {
+        if !shut {
+            return body(self, ui);
+        }
+        ui.add_space(10.0);
+        let head = RichText::new(format!(" {name}")).size(15.0).strong().color(GOLD);
+        let open = egui::CollapsingHeader::new(head).id_salt(id).default_open(self.spoilers).icon(mark).show(ui, |ui| body(self, ui));
+        if open.body_returned.is_none() {
+            ui.label(RichText::new("Spoilers. Click to look").small().color(DIM));
+        }
     }
 
     fn quest_buttons(&mut self, ui: &mut Ui, db: &Db, x: &Quest, spots: &[Spot]) {
@@ -372,7 +413,11 @@ impl App {
                 self.visit(Tab::Maps, |o| (o.map, o.spot) = (*m, Some(*at)));
             }
             let done = self.done.contains(&x.id);
-            if ui.add(egui::Button::new(RichText::new(if done { "Completed" } else { "Mark as completed" }).size(14.0).color(if done { GOOD } else { Color32::from_gray(225) })).min_size(size)).on_hover_text("Moves it to Completed at the bottom of the list. Only in this app, it doesn't touch your save").clicked() {
+            if ui
+                .add(egui::Button::new(RichText::new(if done { "Completed" } else { "Mark as completed" }).size(14.0).color(if done { GOOD } else { Color32::from_gray(225) })).min_size(size))
+                .on_hover_text("Moves it to Completed at the bottom of the list. Only in this app, it doesn't touch your save")
+                .clicked()
+            {
                 if !self.done.remove(&x.id) {
                     self.done.insert(x.id.clone());
                 }
@@ -381,57 +426,67 @@ impl App {
         });
     }
 
-    fn objective_list(&mut self, ui: &mut Ui, db: &Db, q: &Quests, n: usize, along: &[usize], spots: &[Spot]) {
+    #[allow(clippy::too_many_arguments)]
+    fn objective_list(&mut self, ui: &mut Ui, flow: &mut Flow, db: &Db, q: &Quests, n: usize, along: &[usize], spots: &[Spot]) {
         let x = &q.quests[n];
         let all = objectives(x, along);
         if all.is_empty() {
-            ui.label(RichText::new("The journal has no steps for this one, only endings").color(DIM));
-        } else {
-            ui.label(RichText::new("Objectives").size(15.0).strong().color(GOLD));
-            if !self.spoilers {
-                ui.label(RichText::new("Click one to read its journal entry and how to do it").small().color(DIM));
-            }
-            ui.add_space(4.0);
+            flow.part(ui, |ui| {
+                heading(ui, "Objectives");
+                ui.label(RichText::new("The journal has no steps for this one, only endings").color(DIM));
+            });
         }
         for (i, (goal, steps)) in all.iter().enumerate() {
-            let title = if goal.is_empty() { "The story goes on" } else { goal.trim_end_matches('.') };
-            let head = RichText::new(format!(" {title}")).size(15.0).color(if goal.is_empty() { DIM } else { Color32::from_gray(230) });
-            egui::CollapsingHeader::new(head).id_salt(("goal", &x.id, i, self.spoilers)).default_open(self.spoilers || (i == 0 && !goal.is_empty())).icon(mark).show(ui, |ui| {
-                // where this one is, when its words name one of the markers
-                let words: String = std::iter::once(goal.as_str()).chain(steps.iter().map(|s| x.steps[*s].text.as_str())).collect::<Vec<_>>().join(" ").to_lowercase();
-                let here: Vec<&Spot> = spots.iter().filter(|s| words.contains(s.0.to_lowercase().trim_start_matches("the "))).collect();
-                if !here.is_empty() {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("On the map:").size(12.5).color(DIM));
-                        for s in here {
-                            if ui.link(RichText::new(&s.0).size(12.5).color(Color32::from_rgb(130, 200, 190))).clicked() {
-                                self.visit(Tab::Maps, |o| (o.map, o.spot) = (s.1, Some(s.2)));
-                            }
-                        }
-                    });
-                }
-                for (k, s) in steps.iter().enumerate() {
-                    if k > 0 {
-                        ui.label(RichText::new("or").color(DIM));
+            flow.part(ui, |ui| {
+                if i == 0 {
+                    heading(ui, "Objectives");
+                    if !self.spoilers {
+                        ui.label(RichText::new("Click one to read its journal entry and how to do it").small().color(DIM));
                     }
-                    self.step(ui, db, q, (n, *s), false);
+                    ui.add_space(4.0);
                 }
+                let title = if goal.is_empty() { "The story goes on" } else { goal.trim_end_matches('.') };
+                let head = RichText::new(format!(" {title}")).size(15.0).color(if goal.is_empty() { DIM } else { Color32::from_gray(230) });
+                egui::CollapsingHeader::new(head).id_salt(("goal", &x.id, i, self.spoilers)).default_open(self.spoilers || (i == 0 && !goal.is_empty())).icon(mark).show(ui, |ui| {
+                    // where this one is, when its words name one of the markers
+                    let words: String = std::iter::once(goal.as_str()).chain(steps.iter().map(|s| x.steps[*s].text.as_str())).collect::<Vec<_>>().join(" ").to_lowercase();
+                    let here: Vec<&Spot> = spots.iter().filter(|s| words.contains(s.0.to_lowercase().trim_start_matches("the "))).collect();
+                    if !here.is_empty() {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new("On the map:").size(12.5).color(DIM));
+                            for s in here {
+                                if ui.link(RichText::new(&s.0).size(12.5).color(Color32::from_rgb(130, 200, 190))).clicked() {
+                                    self.visit(Tab::Maps, |o| (o.map, o.spot) = (s.1, Some(s.2)));
+                                }
+                            }
+                        });
+                    }
+                    for (k, s) in steps.iter().enumerate() {
+                        if k > 0 {
+                            ui.label(RichText::new("or").color(DIM));
+                        }
+                        self.step(ui, db, q, (n, *s), false);
+                    }
+                });
+                ui.add_space(2.0);
             });
-            ui.add_space(2.0);
         }
         let subs: Vec<usize> = (0..q.quests.len()).filter(|i| q.quests[*i].parent == x.id && !q.quests[*i].title.is_empty()).collect();
         if !subs.is_empty() {
-            heading(ui, "Parts of this quest");
-            for i in subs {
-                if ui.link(RichText::new(&q.quests[i].title).size(14.5)).clicked() {
-                    self.visit(Tab::Quests, |o| o.quest = Some(q.quests[i].id.clone()));
+            flow.part(ui, |ui| {
+                heading(ui, "Parts of this quest");
+                for i in subs {
+                    if ui.link(RichText::new(&q.quests[i].title).size(14.5)).clicked() {
+                        self.visit(Tab::Quests, |o| o.quest = Some(q.quests[i].id.clone()));
+                    }
                 }
-            }
+            });
         }
     }
 }
 
 /// The marker in front of an objective: filled while it's open.
+// filled when open. just like me at a buffet, see minmax.rs
 fn mark(ui: &mut Ui, open: f32, r: &egui::Response) {
     let edge = if r.hovered() { Color32::from_rgb(255, 222, 150) } else { GOLD };
     ui.painter().add(diamond(r.rect.center(), 5.5, GOLD.gamma_multiply(open), edge));

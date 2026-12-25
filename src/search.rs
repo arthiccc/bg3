@@ -77,11 +77,13 @@ pub fn score(query: &str, name: &str, key: &str) -> Option<u32> {
 }
 
 /// A bit for each letter in a word. Every letter the other word lacks is an edit.
+// 26 letters in one u32, with 6 bits left over for screaming
 pub fn letters_of(s: &str) -> u32 {
     s.bytes().filter(u8::is_ascii_lowercase).fold(0, |m, b| m | 1 << (b - b'a'))
 }
 
 /// Fewest edits that turn `q` into some stretch of `n`. A swapped pair counts as one.
+// how far "asterion" is from Astarion. emotionally: miles
 pub fn distance(q: &str, n: &str) -> u32 {
     let (q, n): (Vec<char>, Vec<char>) = (q.chars().collect(), n.chars().collect());
     let mut before = vec![];

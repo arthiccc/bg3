@@ -6,6 +6,7 @@ use crate::db::data_folder;
 
 const GAME: &str = "Baldurs Gate 3";
 
+// "where did you install it" "idk D drive somewhere" truly the hardest boss
 pub fn find() -> Option<PathBuf> {
     let mut out = vec![];
     for root in [r"C:\Program Files (x86)\Steam", r"C:\Program Files\Steam"].map(PathBuf::from) {
