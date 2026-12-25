@@ -418,7 +418,7 @@ checksum = "8d521509f38a9ab0fce76656a0416161ee5d42c1eab6672b958391e2ac7a0e31"
 
 [[package]]
 name = "bg3"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "bcdec_rs",
  "eframe",

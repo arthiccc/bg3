@@ -1,4 +1,4 @@
-## [⬇ download bg3.exe](https://github.com/arthiccc/bg3/releases/download/0.13.0/bg3.exe)
+## [⬇ download bg3.exe](https://github.com/arthiccc/bg3/releases/download/0.13.1/bg3.exe)
 
 bg3 items, spells, enemies, quests, people, maps and builds. offline. reads ur own game files. free, open source, no account.
 
@@ -10,18 +10,18 @@ bg3 items, spells, enemies, quests, people, maps and builds. offline. reads ur o
 
 **needs:** windows + baldur's gate 3 on the same pc. it never writes to the game folder.
 
-![a quest, a build and a shopping list, each on one page](https://raw.githubusercontent.com/arthiccc/bg3/main/docs/0.13.0.gif)
+![the easy to miss list for act 3, and the same warning on florrick's quest](https://raw.githubusercontent.com/arthiccc/bg3/main/docs/0.13.1.gif)
 
-## new in 0.13.0
+## new in 0.13.1
 
-**way less scrolling.** pages used to be one narrow strip w/ nothing next to it. now they fill the window in up to 4 columns, read down then across. bigger window = less scrolling
+**"don't miss it" warnings for acts 2 and 3.** things that go wrong if u rest or travel at the wrong time. act 1 already had them
 
-- **quests:** journal, best outcome, endings, conversations and people are on one page. best outcome and endings stay shut till u click, so no spoilers by accident
-- **builds:** levels, gear, how to play and damage all at once when the window is wide enough. smaller windows keep the tabs
-- **essentials:** the shopping lists put what a trader is likely to have first, the rest is folded away
-- **people cards** wrap instead of getting cut off
+- **act 2:** the moonrise prisoners, rolan, halsin's portal, the point of no return..
+- **act 3:** florrick's execution, the iron throne, the wine festival, the newspaper..
 
-the quest tips got checked against [bg3.wiki](https://bg3.wiki) in [0.12.1](https://github.com/arthiccc/bg3/releases/tag/0.12.1).
+they're in the orange box on a quest, and all together under **quests > easy to miss**. from [bg3.wiki](https://bg3.wiki), and the ones w/ numbers or journal entries in the game files got checked there too
+
+pages filling the window w/ less scrolling came in [0.13.0](https://github.com/arthiccc/bg3/releases/tag/0.13.0).
 
 ## good to know
 

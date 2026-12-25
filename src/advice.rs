@@ -1,6 +1,6 @@
 //! What to aim for in each quest. The endings, items and choices named here are
 //! checked against the game's files by the test at the bottom. Timers are from
-//! bg3.wiki, since the scripts only have them in pieces.
+//! bg3.wiki, since the scripts only have them in pieces. The pieces agree.
 
 pub struct Advice {
     pub quest: &'static str,
@@ -175,6 +175,25 @@ pub const TIMERS: &[(&str, &str, &str)] = &[
     ("UND", "UND_CaveIn", "Nere and the gnomes die after two long rests, two trips out of Grymforge, or one of each, counted from when you talk to him"),
     ("UND", "UND_GnomeRescue", "The gnomes are on the same timer as Nere"),
     ("UND", "UND_DuergarPoison", "Thulla dies after three long rests"),
+    // act 2, where resting is the enemy and so is the dark
+    ("SCL", "HAV_FindRolan", "Once you find Rolan fighting the shadows, help him right away. He dies if you leave him to it"),
+    ("SCL", "", "Free Dolly Thrice from the moonlantern before act 3, or she dies in there"),
+    ("HAV", "", "Florrick leaves Last Light one long rest after you arrive. All that's left is a letter"),
+    ("HAV", "SCL_LiftingTheCurse", "When Halsin opens the portal by the lake, keep it standing for four turns. If it falls he's gone, and the curse stays"),
+    ("MOO", "HAV_SaveTieflingPrisoners", "Free the tieflings before you enter the Shadowfell at the end of the Gauntlet of Shar. After that they're lost"),
+    ("MOO", "MOO_GnomeRescue", "Free Wulbren and the gnomes before you enter the Shadowfell. After that they're lost"),
+    ("SHA", "", "Entering the Shadowfell is the point of no return: every act 1 area closes. Finish those and the Moonrise prison first"),
+    ("COL", "", "The owlbear cub only joins you for good if its scenes at camp happened before this place, so take a few long rests in act 2"),
+    // act 3, where the newspaper is the final boss
+    ("WYR", "ORI_HighHarper", "Go to Danthelon's Dancing Axe with Jaheira before you enter the Lower City. Later on, the last real Harper there is dead"),
+    ("WYR", "WYR_DevilishOx", "Take the ox into the Lower City yourself, as an apple in your bag. The quest closes if you go in without it"),
+    ("WYR", "WYR_FreeFlorrick", "Florrick is executed on the fifth long rest after you learn about it, from a notice or from Ravengard"),
+    ("LOW", "LOW_FindBhaalTemple_FollowMurders", "Step in at the wine festival the first time you come near it. Long rest instead and Cora Highberry is murdered"),
+    ("LOW", "", "If you saved Cora before you ever met Devella, talk to Devella before you long rest, or she's gone"),
+    ("LOW", "LOW_StopTheGazette", "After you talk to Ettvard Needle, stop the article before your next long rest. It ruins your name in the city"),
+    ("IRN", "LOW_SaveGondians", "6 turns to get everyone out, 8 on Explorer, 5 on Tactician. Long rest before you go, and split up. It also closes if you finish Avenge the Ironhands first"),
+    ("IRN", "LOW_SaveOmeluum", "Omeluum is in the Iron Throne too, on the same few turns as the Gondians"),
+    ("IRN", "ORI_COM_Wyll_SUB_Duke", "Duke Ravengard can be in the Iron Throne too, on the same few turns as the Gondians"),
 ];
 
 pub fn advice(quest: &str) -> Option<&'static Advice> {
