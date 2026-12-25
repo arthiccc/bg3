@@ -1,4 +1,4 @@
-## [⬇ download bg3.exe](https://github.com/arthiccc/bg3/releases/download/0.12.0/bg3.exe)
+## [⬇ download bg3.exe](https://github.com/arthiccc/bg3/releases/download/0.12.1/bg3.exe)
 
 bg3 items, spells, enemies, quests, people, maps and builds. offline. reads ur own game files. free, open source, no account.
 
@@ -10,18 +10,28 @@ bg3 items, spells, enemies, quests, people, maps and builds. offline. reads ur o
 
 **needs:** windows + baldur's gate 3 on the same pc. it never writes to the game folder.
 
-![clicking a name in a quest opens the map, and people show how they're related](https://raw.githubusercontent.com/arthiccc/bg3/main/docs/0.12.0.gif)
+![the corrected idol advice, and rolan's family](https://raw.githubusercontent.com/arthiccc/bg3/main/docs/0.12.1.gif)
 
-## new in 0.12.0
+## new in 0.12.1
+
+checked the riskiest quest tips, all the act 1 timers and some of the relationships against [bg3.wiki](https://bg3.wiki). where it disagreed, i looked in the game files too. fixed:
 
 **[ quests ]**
-- names in the text are links now: places open the map right there, people, items and creatures show a card
-- each step shows its map spots
-- "happens when" notes read like normal sentences
+- sacred idol: take it after the ritual stops. during it, the druids attack the tieflings
+- baelen: his bag has scrolls of misty step. the noblestalk grows in the field
+- auntie ethel: she only offers the deal under 20% health, on her own turn. sparing her breaks some paladin oaths
+- zaith'isk: failed checks can be undone w/ a mind flayer parasite
+- nere's timer and the githyanki patrol are more exact
 
 **[ people ]**
-- how they're related: father, old friend, patron.. 57 of them, each from a line in the game
-- lines from later acts stay hidden better
+- rolan, cal and lia are family now
+- orin and sarevok: the full story
+- some act 2 and 3 quotes showed up in act 1. hidden now
+
+**[ builds ]**
+- halsin: tavern brawler only counts for the earth myrmidon
+
+names in quests being clickable and the 57 relationships came in [0.12.0](https://github.com/arthiccc/bg3/releases/tag/0.12.0).
 
 ## good to know
 

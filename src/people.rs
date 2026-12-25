@@ -246,7 +246,7 @@ pub fn build(q: &Quests, folk: &HashMap<String, Folk>, c: &Common) -> (Vec<Chara
         let found = q.talks.iter().enumerate().find_map(|(n, t)| said(t).find(|s| s.text.contains(x.proof) && at.contains_key(&s.who)).map(|s| (n, s)));
         if let Some((n, s)) = found {
             let about = if s.who == x.a { x.b } else if s.who == x.b { x.a } else { x.a };
-            let quote = Quote { who: s.who.clone(), about: about.into(), text: s.text.clone(), talk: n, act: x.act, worth: 40 };
+            let quote = Quote { who: s.who.clone(), about: about.into(), text: s.text.clone(), talk: n, act: latest(&[x.act, q.talks[n].act]), worth: 40 };
             best.insert((a.min(b), a.max(b)), (quote, 1));
         }
     }
@@ -615,6 +615,10 @@ mod tests {
             assert!(b.ties.iter().any(|t| all[t.who].name == x.a && t.how == x.a_is), "{} lacks {}", x.b, x.a);
         }
         // nothing about act 2 people passes for act 1
+        for t in all.iter().flat_map(|x| &x.ties).filter_map(|t| t.quote.as_ref()) {
+            let from = q.talks[t.talk].act;
+            assert!(from.is_empty() || act_order(t.act) >= act_order(from), "{} is from {}", t.text, q.talks[t.talk].act);
+        }
         assert!(get("Isobel").quotes.iter().all(|s| act_order(s.act) >= act_order("Act 2")));
         let knows = |a: &str, b: &str| get(a).ties.iter().any(|t| all[t.who].name == b);
         assert!(knows("Wulbren Bongle", "Barcus Wroot") && knows("Isobel", "Ketheric Thorm"));

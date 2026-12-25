@@ -237,7 +237,7 @@ pub const BUILDS: &[Build] = &[
         keep: ("", 0),
         play: &[
             "Cast a concentration spell first, then change shape. It keeps going",
-            "Owlbear from level 6, and Myrmidons from level 10",
+            "Owlbear from level 6, and Myrmidons from level 10. Tavern Brawler only counts for the Earth one",
             "Losing a form only costs the form, so stand in front",
             "Heroes' Feast after every long rest from level 11",
         ],

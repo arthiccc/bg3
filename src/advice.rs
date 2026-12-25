@@ -55,7 +55,7 @@ pub const ADVICE: &[Advice] = &[
         quest: "DEN_IdolTheft",
         best: &["GaveIdol"],
         why: "Mol pays with the Ring of Protection, one of the best rings of act 1.",
-        how: &["The grove turns hostile if anyone sees you take the idol. Go in hidden or invisible, or draw them away first", "Do it before the goblins are dealt with, since the quest closes when the grove changes"],
+        how: &["Ask Mol about it while the druids are still chanting. She doesn't offer the job after that", "Then stop the ritual: expose Kagha, bring Halsin back or beat the goblins", "Take the idol now, and give it to Mol before the tieflings leave", "Taking it during the ritual makes the druids attack the tieflings"],
         other: "Keeping the idol pays the same XP but no ring.",
     },
     Advice { quest: "DEN_SnakeCourt", best: &["ParentThankful"], why: "Arabella lives, her parents reward you, and she comes back in act 2.", how: &["Talk Kagha down as soon as you enter the inner grove", "Then find Komira and Locke yourself"], other: "" },
@@ -63,7 +63,7 @@ pub const ADVICE: &[Advice] = &[
         quest: "HAG_HagSpawn",
         best: &["MayrinaAndReward"],
         why: "You get the hag's hair, which adds 1 to an ability for good, and Mayrina goes free. It also has the best approval of all the choices.",
-        how: &["Get Ethel low without killing her, and she offers a deal", "Ask for both the girl and the power. It's one check, easier for barbarians and fighters", "Save before the final blow. Killing her outright skips the deal"],
+        how: &["Get Ethel under 20% health and let her have a turn. That's when she offers a deal", "Ask for both the girl and the power. It's one check, easier for barbarians and fighters", "Save before the final blow. Killing her outright skips the deal", "Letting her live breaks a paladin's oath, for Ancients and Vengeance"],
         other: "If the check fails, taking the power means she keeps Mayrina.",
     },
     Advice {
@@ -111,7 +111,7 @@ pub const ADVICE: &[Advice] = &[
         how: &["Take Glut along against the duergar if you like, then refuse when he wants Spaw dead"],
         other: "Helping him gives a pair of gloves that build up frost.",
     },
-    Advice { quest: "UND_MushroomHunter", best: &["ReportedToDerryth_BaelenIsAlive"], why: "The only ending that comes with an item.", how: &["The mushrooms around Baelen explode, so jump or teleport to him", "Pick up his bag. The noblestalk is in there"], other: "" },
+    Advice { quest: "UND_MushroomHunter", best: &["ReportedToDerryth_BaelenIsAlive"], why: "The only ending that comes with an item.", how: &["The mushrooms around Baelen explode. Jump or teleport to his bag and throw it to him: it has Scrolls of Misty Step, and he gets out by himself", "The noblestalk grows in the same field, so take it while you're there"], other: "" },
     Advice { quest: "UND_MyconidRevenge", best: &["Rewarded"], why: "Spaw gives an amulet for it.", how: &["Take Nere's head after killing him"], other: "Glut gives a different amulet if he leads the circle." },
     Advice {
         quest: "UND_CaveIn",
@@ -126,7 +126,7 @@ pub const ADVICE: &[Advice] = &[
         quest: "GLO_Tadpole_SUB_Creche",
         best: &["UsedPurifier"],
         why: "Getting through every check in the machine makes illithid powers a bonus action for the rest of the game.",
-        how: &["Go in yourself instead of letting Lae'zel, or she can be hurt by it", "Save first. Failing lowers your abilities for good"],
+        how: &["Go in yourself. Lae'zel fails every check unless you stop her", "Save first. Each failed check takes 2 from an ability until you use a mind flayer parasite"],
         other: "Skip it if you don't plan to use illithid powers.",
     },
     Advice {
@@ -169,8 +169,8 @@ pub const TIMERS: &[(&str, &str, &str)] = &[
     ("PLA", "PLA_StuckHalfElf", "Benryn is in the same fire, and dies the same way"),
     ("PLA", "PLA_ZhentShipment", "Rugan and Olly die to the gnolls if you long rest after coming near their cave"),
     ("PLA", "PLA_PaladinsOfTyr", "Karlach is gone if you go to the mountain pass or act 2 without settling this"),
-    ("PLA", "", "Githyanki patrol with Lae'zel: talk to them right away. Going to the mountain pass first makes them vanish"),
-    ("UND", "UND_CaveIn", "Nere and the gnomes die after two long rests or two trips out of Grymforge, counted from when you talk to him"),
+    ("PLA", "", "Githyanki patrol with Lae'zel: talk to them right away. Resting or fast travelling kills her, and going to the mountain pass first makes them vanish"),
+    ("UND", "UND_CaveIn", "Nere and the gnomes die after two long rests, two trips out of Grymforge, or one of each, counted from when you talk to him"),
     ("UND", "UND_GnomeRescue", "The gnomes are on the same timer as Nere"),
     ("UND", "UND_DuergarPoison", "Thulla dies after three long rests"),
 ];
