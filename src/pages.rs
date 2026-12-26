@@ -24,6 +24,10 @@ pub struct Ranks {
     /// (level, weapon, damage) along the way
     levels: Vec<(u32, String, Damage)>,
     splits: Vec<(Split, Damage)>,
+    /// the most damage with nothing that has to stay
+    free: Option<(Split, Damage)>,
+    /// (item id, what it adds to a turn, whether the plan has it)
+    gear: Vec<(String, f64, bool)>,
     /// the plan's own place among the splits
     place: usize,
     spells: Vec<(String, u32, f64)>,
@@ -32,7 +36,7 @@ pub struct Ranks {
 pub fn rank(db: &Db, p: Option<&Places>, n: usize, ac: i32) -> Ranks {
     let b = &BUILDS[n];
     let end = b.split(12);
-    let mut out = Ranks { build: n, ac, weapons: vec![], levels: vec![], splits: vec![], place: 0, spells: vec![] };
+    let mut out = Ranks { build: n, ac, weapons: vec![], levels: vec![], splits: vec![], free: None, gear: vec![], place: 0, spells: vec![] };
     let Some(style) = b.style else {
         let (class, sub, _) = b.steps[0];
         out.spells = minmax::spells(db, class, sub, 6).into_iter().take(10).map(|(s, slot, d)| (s.id.clone(), slot, d)).collect();
@@ -42,16 +46,32 @@ pub fn rank(db: &Db, p: Option<&Places>, n: usize, ac: i32) -> Ranks {
     for (act, level) in [(1, 5), (2, 8), (3, 12)] {
         let mut item = None;
         if let Some(p) = p.filter(|_| style != Style::Blast) {
-            let all = minmax::weapons(db, p, &end, style, b.score(), ac, act);
+            let all = minmax::weapons(db, p, &end, style, b.who, b.score(), ac, act, &b.bonus(db, act));
             item = all.first().map(|x| x.0);
             out.weapons.push(all.into_iter().take(6).map(|(i, d)| (i.id.clone(), d)).collect());
         }
-        if let Some(d) = minmax::damage(&b.split(level), style, item, b.score(), ac) {
+        let fx = item.map_or(b.bonus(db, act), |i| b.bonus(db, act) + minmax::effects(db, i, style, b.who));
+        if let Some(d) = minmax::damage(&b.split(level), style, item, b.score(), ac, &fx) {
             out.levels.push((level, item.map(|i| i.id.clone()).unwrap_or_default(), d));
         }
         best = item;
     }
-    let all = minmax::splits(b.against, b.keep, style, best, b.score(), ac);
+    let own = best.map(|i| minmax::effects(db, i, style, b.who)).unwrap_or_default();
+    let fx = b.bonus(db, 3) + own;
+    if let Some(p) = p {
+        let on = b.wear(db, 3);
+        let all = minmax::gear(db, p, &end, style, b.who, best, b.score(), ac, 3, &own);
+        // a few for each spot, or it's a list of gloves
+        let mut had: HashMap<&str, usize> = HashMap::new();
+        let few = all.into_iter().filter(|(i, _)| {
+            let n = had.entry(minmax::slot(i).map_or("", |s| s.0)).or_default();
+            *n += 1;
+            *n <= 4
+        });
+        out.gear = few.take(16).map(|(i, d)| (i.id.clone(), d, on.iter().any(|o| o.name == i.name))).collect();
+    }
+    let all = minmax::splits(b.against, b.keep, style, best, b.score(), ac, &fx);
+    out.free = minmax::splits(b.against, ("Fighter", 0), style, best, b.score(), ac, &fx).into_iter().next().filter(|f| all.first().is_some_and(|a| f.1.fight() > a.1.fight() * 1.001));
     out.place = all.iter().position(|x| x.0 == end).unwrap_or(0);
     out.splits = all.into_iter().enumerate().filter(|(i, x)| *i < 5 || x.0 == end).map(|x| x.1).collect();
     out
@@ -1638,6 +1658,22 @@ impl App {
                 ui.add_space(4.0);
             });
         }
+        if !k.gear.is_empty() {
+            flow.part(ui, |ui| {
+                heading(ui, "Gear that adds damage");
+                ui.label(RichText::new("What each one adds to a turn by itself, at level 12. There's only one of most of them, so if someone else has it, take the next. Green ones are in this plan").small().color(DIM));
+                egui::Grid::new("adds").num_columns(3).striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+                    for (id, d, mine) in &k.gear {
+                        if let Some(i) = find(id) {
+                            ui.label(RichText::new(format!("+{d:.1}")).strong().color(if *mine { GOOD } else { DIM }));
+                            ui.horizontal(|ui| self.item_link(ui, db, i));
+                            ui.label(RichText::new(minmax::slot(i).map_or("", |s| s.0)).size(12.5).color(DIM));
+                            ui.end_row();
+                        }
+                    }
+                });
+            });
+        }
         flow.part(ui, |ui| {
             heading(ui, "Class splits compared");
             ui.label(RichText::new(format!("Every way to split 12 levels over {}, keeping {} {} or more. Total damage over three turns.", b.against.join(", "), b.keep.0, b.keep.1)).small().color(DIM));
@@ -1658,12 +1694,18 @@ impl App {
                     ui.end_row();
                 }
             });
+            if let Some((s, d)) = &k.free {
+                let own = k.splits.iter().find(|x| x.0 == b.split(12)).map_or(d.fight(), |x| x.1.fight());
+                ui.add_space(4.0);
+                ui.label(RichText::new(format!("With no such rule, {} does {:.0}, {:.0}% more than this plan. It gives up what makes {} who they are", minmax::name(s), d.fight(), (d.fight() / own - 1.0) * 100.0, b.who.split(',').next().unwrap_or(b.who))).color(Color32::from_rgb(240, 190, 110)));
+            }
             egui::CollapsingHeader::new("What the numbers count").id_salt("counts").show(ui, |ui| {
                 for l in [
-                    "Counted: weapon dice, enchantment, always-on extra damage, ability, proficiency, Extra Attack, Action Surge, superiority dice, Rage, Sneak Attack, Archery, Dread Ambusher, Tavern Brawler, Divine Smite with the best slots, Quickened Eldritch Blast.",
+                    "Counted: this plan's gear by that act, weapon dice, enchantment, extra damage, ability, proficiency, Extra Attack, Action Surge, superiority dice, Rage, Sneak Attack, Archery, Dread Ambusher, Tavern Brawler, Divine Smite with the best slots, Quickened Eldritch Blast.",
                     "Great Weapon Master and Sharpshooter are used only when -5 to hit and +10 damage comes out ahead.",
-                    "Assumed: normal rolls with no advantage, a stealth start for Assassin, Rage already on, Sneak Attack available, the first feat for the style's own feat and the rest for the main ability.",
-                    "Not counted: item effects written as text, elixirs, other fighting styles, party buffs, resistances. Hover an item to read its effects.",
+                    "Effects that only work some of the time count for part: surrounded is half, hidden or obscured a third, hurt enemies most. Titanstring Bow counts with the club that makes Strength 19.",
+                    "Assumed: no advantage unless the gear gives it, a stealth start for Assassin, Rage already on, Sneak Attack available, the first feat for the style's own feat and the rest for the main ability.",
+                    "Not counted: Assassin's sure crits on surprised enemies, spells and charges from items, armour class, elixirs, other fighting styles, party buffs, resistances. Hover an item to read its effects.",
                 ] {
                     ui.label(format!("• {l}"));
                 }

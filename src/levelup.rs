@@ -182,9 +182,16 @@ impl App {
             for (n, (act, names)) in b.gear.iter().enumerate() {
                 flow.part(ui, |ui| {
                     heading(ui, &format!("Gear in act {act}"));
-                    for name in *names {
+                    for (name, why) in *names {
                         if let Some(i) = db.normal.items.iter().find(|i| i.name == *name && !i.spare) {
                             ui.horizontal(|ui| self.item_link(ui, db, i));
+                            let mut line = why.to_string();
+                            line[..1].make_ascii_uppercase();
+                            ui.horizontal_top(|ui| {
+                                ui.add_space(30.0);
+                                ui.vertical(|ui| ui.label(RichText::new(line).size(12.5).color(DIM)));
+                            });
+                            ui.add_space(4.0);
                         }
                     }
                     if n + 1 == b.gear.len() {

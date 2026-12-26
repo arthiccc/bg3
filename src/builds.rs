@@ -1,7 +1,9 @@
-//! One plan for each companion. The class splits come out of `minmax`, the rest
-//! is checked against the game's files by the test at the bottom.
+//! One plan for each companion, and a second one for Astarion. The class splits
+//! and the damage gear come out of `minmax`, the rest is checked against the
+//! game's files by the tests at the bottom.
 
-use crate::minmax::{CLASSES, Split, Style};
+use crate::db::{Db, Item};
+use crate::minmax::{CLASSES, Fx, Split, Style, effects, slot};
 
 pub struct Build {
     pub who: &'static str,
@@ -15,8 +17,8 @@ pub struct Build {
     pub feats: &'static [(u32, &'static str, &'static str)],
     /// (character level, spells or features to choose)
     pub picks: &'static [(u32, &'static [&'static str])],
-    /// (act, items)
-    pub gear: &'static [(u32, &'static [&'static str])],
+    /// (act, (item, why))
+    pub gear: &'static [(u32, &'static [(&'static str, &'static str)])],
     pub style: Option<Style>,
     /// classes the splits are compared over, and what has to stay
     pub against: &'static [&'static str],
@@ -49,10 +51,29 @@ impl Build {
         }
         None
     }
+    /// What's worn by the end of an act. A later piece takes the place of the
+    /// oldest one in the same spot.
+    pub fn wear<'a>(&self, db: &'a Db, act: u32) -> Vec<&'a Item> {
+        let mut on: Vec<&Item> = vec![];
+        let names = self.gear.iter().filter(|g| g.0 <= act).flat_map(|g| g.1);
+        for i in names.filter_map(|(n, _)| db.normal.items.iter().find(|i| i.name == *n && !i.spare)) {
+            let Some((spot, most)) = slot(i) else { continue };
+            let same: Vec<usize> = (0..on.len()).filter(|k| slot(on[*k]).is_some_and(|x| x.0 == spot)).collect();
+            if same.len() >= most {
+                on.remove(same[0]);
+            }
+            on.push(i);
+        }
+        on
+    }
+    /// What all of that adds to an attack.
+    pub fn bonus(&self, db: &Db, act: u32) -> Fx {
+        self.style.map_or(Fx::default(), |s| self.wear(db, act).into_iter().map(|i| effects(db, i, s, self.who)).fold(Fx::default(), |a, b| a + b))
+    }
     /// The score attacks use.
     pub fn score(&self) -> i32 {
         match self.style {
-            Some(Style::Bow) => self.scores[1],
+            Some(Style::Bow | Style::Pair) => self.scores[1],
             Some(Style::Blast) => self.scores[5],
             _ => self.scores[0],
         }
@@ -70,9 +91,29 @@ pub const BUILDS: &[Build] = &[
         feats: &[(4, "Great Weapon Master", "Turn its -5 to hit, +10 damage on"), (6, "Ability Improvement", "Strength +2"), (8, "Ability Improvement", "Strength +1, Wisdom +1")],
         picks: &[(1, &["Great Weapon Fighting"]), (3, &["Precision Attack", "Trip Attack", "Riposte"]), (7, &["Menacing Attack", "Pushing Attack"])],
         gear: &[
-            (1, &["Haste Helm", "Adamantine Scale Mail", "Gloves of the Growling Underdog", "Caustic Band", "Broodmother's Revenge"]),
-            (2, &["Killer's Sweetheart", "Risky Ring"]),
-            (3, &["Helm of Balduran", "Armour of Agility", "Helldusk Gloves", "Helldusk Boots"]),
+            (1, &[
+                ("Silver Sword of the Astral Plane", "+3, and 1d6 psychic more because she's githyanki. Nothing in act 1 or 2 beats it"),
+                ("Gloves of the Growling Underdog", "advantage with two enemies around her"),
+                ("Caustic Band", "+2 acid on every hit"),
+                ("Adamantine Scale Mail", "no crits on her, and attackers are left reeling. Made at the Adamantine Forge"),
+                ("Haste Helm", "movement to reach the first target"),
+                ("Amulet of Misty Step", "gets her to an archer or up a ledge"),
+            ]),
+            (2, &[
+                ("Risky Ring", "advantage on every attack. Saves get worse, so take it off when enemies cast"),
+                ("Dark Justiciar Gauntlets", "+1d4 necrotic on every hit. The Risky Ring already gives the advantage the old gloves did"),
+                ("Cloak of Protection", "+1 AC and saves"),
+                ("Evasive Shoes", "+1 AC"),
+            ]),
+            (3, &[
+                ("Balduran's Giantslayer", "+3, and her Strength counts twice. Ansur has it"),
+                ("Legacy of the Masters", "+2 to hit and +2 damage, the most of any gloves"),
+                ("Horns of the Berserker", "+2 to hit anyone already hurt, +2 damage while she isn't at full health"),
+                ("Armour of Agility", "AC 19 with her Dexterity, and +2 on every save"),
+                ("Amulet of Greater Health", "Constitution 23: a lot more HP, and advantage on those saves"),
+                ("Cloak of Displacement", "enemies have disadvantage until they hit her once"),
+                ("Helldusk Boots", "turns a failed save into a success, once a turn as a reaction"),
+            ]),
         ],
         style: Some(Style::TwoHanded),
         against: &["Fighter", "Barbarian", "Paladin", "Rogue"],
@@ -94,9 +135,29 @@ pub const BUILDS: &[Build] = &[
         feats: &[(4, "Sharpshooter", "Turn its -5 to hit, +10 damage on"), (9, "Ability Improvement", "Dexterity +2"), (10, "Ability Improvement", "Dexterity +1, Constitution +1")],
         picks: &[(1, &["Archery"]), (3, &["Precision Attack", "Trip Attack", "Menacing Attack"]), (11, &["Pushing Attack", "Disarming Attack"])],
         gear: &[
-            (1, &["Gloves of Archery", "Haste Helm", "Caustic Band", "Broodmother's Revenge", "Club of Hill Giant Strength"]),
-            (2, &["Risky Ring", "Killer's Sweetheart", "Yuan-ti Scale Mail"]),
-            (3, &["Armour of Agility", "Helldusk Helmet", "Helldusk Boots"]),
+            (1, &[
+                ("Titanstring Bow", "adds Strength to damage. The best bow until act 3, with the club below"),
+                ("Club of Hill Giant Strength", "makes Strength 19, so the bow above does +4. Just hold it"),
+                ("Gloves of Archery", "+2 damage a shot, from the start of the act"),
+                ("Gloves of Dexterity", "Dexterity 18 and +1 to hit. Better than Gloves of Archery once you reach the crèche"),
+                ("Caustic Band", "+2 acid on every hit"),
+                ("Haste Helm", "movement to get to high ground"),
+            ]),
+            (2, &[
+                ("Risky Ring", "advantage on every attack. Saves get worse, so take it off when enemies cast. Pays back Sharpshooter's -5"),
+                ("Dark Justiciar Gauntlets", "+1d4 necrotic on every hit"),
+                ("Marksmanship Hat", "+1 to hit with bows"),
+                ("Yuan-ti Scale Mail", "all of his Dexterity counts, and it doesn't hurt Stealth"),
+            ]),
+            (3, &[
+                ("The Dead Shot", "proficiency counts twice to hit, and it crits on 19. More damage than Gontr Mael"),
+                ("Helldusk Gloves", "+1d6 fire on every hit"),
+                ("Sarevok's Horned Helmet", "crits on one number lower again, so 18 with the bow above"),
+                ("Armour of Agility", "AC 22 with his Dexterity, and +2 on every save"),
+                ("Shade-Slayer Cloak", "one number lower again on the shot from hiding"),
+                ("Amulet of Greater Health", "Constitution 23: a lot more HP, and advantage on those saves"),
+                ("Helldusk Boots", "turns a failed save into a success, once a turn as a reaction"),
+            ]),
         ],
         style: Some(Style::Bow),
         against: &["Fighter", "Rogue", "Ranger"],
@@ -110,6 +171,50 @@ pub const BUILDS: &[Build] = &[
         ],
     },
     Build {
+        who: "Astarion, two crossbows",
+        title: "Thief with a crossbow in each hand",
+        pitch: "Four shots a turn, every turn: two with the action, and one with each of Thief's two bonus actions. Needs no ambush.",
+        scores: [8, 17, 16, 8, 14, 10],
+        steps: &[("Fighter", "Battle Master", 5), ("Rogue", "Thief", 4), ("Fighter", "Battle Master", 2), ("Rogue", "Thief", 1)],
+        feats: &[(4, "Sharpshooter", "Turn its -5 to hit, +10 damage on"), (9, "Ability Improvement", "Dexterity +2"), (10, "Ability Improvement", "Dexterity +1, Constitution +1")],
+        picks: &[(1, &["Archery"]), (3, &["Precision Attack", "Trip Attack", "Menacing Attack"]), (11, &["Pushing Attack", "Disarming Attack"])],
+        gear: &[
+            (1, &[
+                ("Firestoker", "a hand crossbow for one hand. Any plain one will do for the other"),
+                ("Gloves of Archery", "+2 damage a shot, on four shots"),
+                ("Caustic Band", "+2 acid on every hit"),
+                ("Haste Helm", "movement to get to high ground"),
+            ]),
+            (2, &[
+                ("Hellfire Hand Crossbow", "+2. Yurgir has it"),
+                ("Ne'er Misser", "+1 for the other hand, with a Magic Missile that needs no slot"),
+                ("Risky Ring", "advantage on every attack. Saves get worse, so take it off when enemies cast. Pays back Sharpshooter's -5"),
+                ("Dark Justiciar Gauntlets", "+1d4 necrotic on every hit"),
+                ("Marksmanship Hat", "+1 to hit with crossbows"),
+                ("Yuan-ti Scale Mail", "all of his Dexterity counts, and it doesn't hurt Stealth"),
+            ]),
+            (3, &[
+                ("Hand Crossbow +2", "the second +2 one"),
+                ("Helldusk Gloves", "+1d6 fire on every hit, on four shots"),
+                ("Mask of Soul Perception", "+2 to hit, and he acts earlier"),
+                ("Armour of Agility", "AC 22 with his Dexterity, and +2 on every save"),
+                ("Shade-Slayer Cloak", "crits on one number lower on the shot from hiding"),
+                ("Amulet of Greater Health", "Constitution 23: a lot more HP, and advantage on those saves"),
+                ("Helldusk Boots", "turns a failed save into a success, once a turn as a reaction"),
+            ]),
+        ],
+        style: Some(Style::Pair),
+        against: &["Fighter", "Rogue", "Ranger"],
+        keep: ("Rogue", 3),
+        play: &[
+            "Put a hand crossbow in each hand. The off hand shoots with a bonus action, and Thief gives two of those",
+            "Sharpshooter works for both hands, so leave it on",
+            "Trigger Sneak Attack once a turn. An ally next to the target is enough",
+            "High ground gives +2 to hit, which pays back part of Sharpshooter's -5",
+            "Does more than the archer in a fight that starts face to face. The archer is better when you can ambush",
+        ],
+    },
+    Build {
         who: "Karlach",
         title: "Berserker thrower",
         pitch: "Throws a weapon that flies back, up to four times a turn. Tavern Brawler counts Strength twice, so she hardly ever misses.",
@@ -118,9 +223,26 @@ pub const BUILDS: &[Build] = &[
         feats: &[(4, "Tavern Brawler", "Strength +1"), (9, "Ability Improvement", "Strength +2")],
         picks: &[(10, &["Defence"]), (12, &["Precision Attack", "Trip Attack", "Menacing Attack"])],
         gear: &[
-            (1, &["Ring of Flinging", "Gloves of Uninhibited Kushigo", "Haste Helm", "Caustic Band"]),
-            (2, &["Enraging Heart Garb"]),
-            (3, &["Bonespike Garb", "Bonespike Helmet", "Bonespike Boots"]),
+            (1, &[
+                ("Returning Pike", "the only weapon in act 1 and 2 that surely flies back"),
+                ("Gloves of Uninhibited Kushigo", "+1d4 on every throw"),
+                ("Ring of Flinging", "+1d4 on every throw"),
+                ("Caustic Band", "+2 acid on every hit, throws too"),
+                ("Haste Helm", "movement to line up throws"),
+            ]),
+            (2, &[
+                ("The Mighty Cloth", "+2 Strength, which Tavern Brawler counts twice. Works with Unarmoured Defence"),
+                ("Marksmanship Hat", "+1 to hit with throws"),
+            ]),
+            (3, &[
+                ("Nyrulna", "+3, flies back, and every throw bursts for 3d4 thunder. Keep friends 6 m away"),
+                ("Gauntlets of Frost Giant Strength", "Strength 23, counted twice. No more elixirs"),
+                ("Amulet of Greater Health", "Constitution 23, which also raises her AC without armour"),
+                ("Bonespike Garb", "takes 2 less from every hit. The gauntlets already give the Strength the old cloth did"),
+                ("Bonespike Boots", "+1 AC and saves without armour, and longer jumps"),
+                ("Scabby Pugilist Circlet", "+2 damage with two enemies around her"),
+                ("Cloak of Displacement", "enemies have disadvantage until they hit her once"),
+            ]),
         ],
         style: Some(Style::Throw),
         against: &["Barbarian", "Rogue", "Fighter"],
@@ -141,9 +263,27 @@ pub const BUILDS: &[Build] = &[
         feats: &[(4, "Great Weapon Master", "Turn its -5 to hit, +10 damage on"), (10, "Ability Improvement", "Strength +2")],
         picks: &[(2, &["Great Weapon Fighting"]), (7, &["Defence"]), (9, &["Precision Attack", "Trip Attack", "Menacing Attack"]), (11, &["Shield", "Magic Missile"])],
         gear: &[
-            (1, &["Adamantine Splint Armour", "Haste Helm", "Gloves of the Growling Underdog", "Caustic Band"]),
-            (2, &["Killer's Sweetheart", "Risky Ring"]),
-            (3, &["Helm of Balduran", "Helldusk Gloves", "Helldusk Boots", "Cloak of The Weave"]),
+            (1, &[
+                ("Svartlebee's Woundseeker", "+1d4 to hit anyone already hurt"),
+                ("Gloves of the Growling Underdog", "advantage with two enemies around her"),
+                ("Adamantine Splint Armour", "no crits on her, and 2 less from every hit. Made at the Adamantine Forge"),
+                ("Caustic Band", "+2 acid on every hit"),
+                ("Haste Helm", "movement to reach the first target"),
+            ]),
+            (2, &[
+                ("Risky Ring", "advantage on every attack, so more crits to smite on. Her aura makes up for the worse saves"),
+                ("Dark Justiciar Gauntlets", "+1d4 necrotic on every hit"),
+                ("Cloak of Protection", "+1 AC and saves"),
+            ]),
+            (3, &[
+                ("Balduran's Giantslayer", "+3, and her Strength counts twice. Ansur has it"),
+                ("Gauntlets of Frost Giant Strength", "Strength 23. She starts at 16, so it's worth more on her than on anyone"),
+                ("Horns of the Berserker", "+2 to hit anyone already hurt, +2 damage while she isn't at full health"),
+                ("Armour of Persistence", "AC 20, and half damage from weapons"),
+                ("Amulet of Greater Health", "Constitution 23: a lot more HP, and advantage on those saves"),
+                ("Cloak of Displacement", "enemies have disadvantage until they hit her once"),
+                ("Helldusk Boots", "turns a failed save into a success, once a turn as a reaction"),
+            ]),
         ],
         style: Some(Style::TwoHanded),
         against: &["Paladin", "Sorcerer", "Fighter"],
@@ -164,9 +304,27 @@ pub const BUILDS: &[Build] = &[
         feats: &[(6, "Ability Improvement", "Charisma +2"), (10, "Ability Improvement", "Charisma +1, Constitution +1")],
         picks: &[(1, &["Eldritch Blast", "Hex"]), (2, &["Agonising Blast", "Repelling Blast"]), (3, &["Shield"]), (5, &["Metamagic: Quickened Spell"]), (7, &["Counterspell", "Haste"])],
         gear: &[
-            (1, &["The Spellsparkler", "Haste Helm"]),
-            (2, &["Potent Robe", "Callous Glow Ring", "Coruscation Ring"]),
-            (3, &["Markoheshkir", "Birthright", "Cloak of The Weave", "Rhapsody", "Spellmight Gloves"]),
+            (1, &[
+                ("The Spellsparkler", "every beam builds up lightning charges, which come out as extra damage"),
+                ("Daredevil Gloves", "+1 to hit with spells, and no penalty for blasting someone next to him"),
+                ("The Protecty Sparkswall", "+1 spell save DC, and +1 AC and saves while charged"),
+                ("Haste Helm", "movement to keep his distance"),
+            ]),
+            (2, &[
+                ("Potent Robe", "adds Charisma to every beam again. The biggest upgrade he gets. Alfira gives it, if the tieflings in Moonrise get out"),
+                ("Risky Ring", "advantage on every beam"),
+                ("Callous Glow Ring", "+2 on every beam against anyone standing in light"),
+                ("Cloak of Protection", "+1 AC and saves"),
+            ]),
+            (3, &[
+                ("Birthright", "+2 Charisma, up to 22. Counts twice with Potent Robe"),
+                ("Markoheshkir", "+1 to hit and DC, and one spell without a slot"),
+                ("Cloak of The Weave", "+1 to hit and DC"),
+                ("Helldusk Gloves", "+1 to hit and DC"),
+                ("Rhapsody", "off hand. +1 to hit, damage and DC for each kill, up to +3"),
+                ("Amulet of Greater Health", "Constitution 23, and advantage on the saves that keep Hex up"),
+                ("Helldusk Boots", "turns a failed save into a success, once a turn as a reaction"),
+            ]),
         ],
         style: Some(Style::Blast),
         against: &["Warlock", "Sorcerer", "Fighter"],
@@ -187,9 +345,27 @@ pub const BUILDS: &[Build] = &[
         feats: &[(4, "War Caster", "Keeps Spirit Guardians up"), (8, "Ability Improvement", "Wisdom +2"), (12, "Ability Improvement", "Wisdom +1, Constitution +1")],
         picks: &[(1, &["Sacred Flame", "Guidance", "Bless"]), (3, &["Spiritual Weapon", "Aid"]), (5, &["Spirit Guardians", "Fireball"]), (9, &["Destructive Wave"]), (11, &["Heroes' Feast", "Heal"])],
         gear: &[
-            (1, &["Blood of Lathander", "Phalar Aluve", "Luminous Armour", "Holy Lance Helm", "Adamantine Shield", "The Whispering Promise"]),
-            (2, &["Callous Glow Ring", "Coruscation Ring"]),
-            (3, &["Amulet of The Devout", "The Reviving Hands"]),
+            (1, &[
+                ("Blood of Lathander", "blinds undead and fiends around her, and heals her when she drops"),
+                ("Luminous Armour", "every bit of radiant damage bursts and hands out orbs. The heart of this build"),
+                ("Holy Lance Helm", "enemies that miss her can take radiant damage, which can set off the armour"),
+                ("Gloves of Belligerent Skies", "radiant damage also knocks enemies prone in the end"),
+                ("Adamantine Shield", "no crits on her"),
+                ("The Whispering Promise", "anyone she heals gets +1d4 to hit and on saves"),
+            ]),
+            (2, &[
+                ("Luminous Gloves", "two more turns of orbs each time she deals radiant damage"),
+                ("Callous Glow Ring", "+2 against anyone standing in light, Spirit Guardians too"),
+                ("Coruscation Ring", "orbs from every spell while she stands in light"),
+                ("Cloak of Protection", "+1 AC and saves"),
+            ]),
+            (3, &[
+                ("Amulet of The Devout", "+2 spell save DC, and one more Channel Divinity"),
+                ("Viconia's Walking Fortress", "AC +3, and spells aimed at her have disadvantage"),
+                ("Cloak of The Weave", "+1 spell save DC"),
+                ("Helm of Balduran", "+1 AC and saves, no crits, no stuns, and it heals 2 a turn"),
+                ("Helldusk Boots", "walk through anything, and turn a failed save into a success"),
+            ]),
         ],
         style: None,
         against: &[],
@@ -210,9 +386,26 @@ pub const BUILDS: &[Build] = &[
         feats: &[(4, "Ability Improvement", "Intelligence +2"), (8, "Ability Improvement", "Intelligence +1, Constitution +1"), (12, "Alert", "Act before the enemy groups up")],
         picks: &[(1, &["Magic Missile", "Shield", "Fire Bolt", "Mage Armour"]), (3, &["Misty Step"]), (5, &["Fireball", "Counterspell", "Haste"]), (7, &["Ice Storm"]), (9, &["Cone of Cold"]), (11, &["Chain Lightning", "Globe of Invulnerability"])],
         gear: &[
-            (1, &["Melf's First Staff", "Psychic Spark", "Necklace of Elemental Augmentation"]),
-            (2, &["Ne'er Misser", "Callous Glow Ring"]),
-            (3, &["Markoheshkir", "Hood of the Weave", "Cloak of The Weave", "Spellmight Gloves"]),
+            (1, &[
+                ("Melf's First Staff", "+1 to hit and DC"),
+                ("Psychic Spark", "one more dart in every Magic Missile"),
+                ("Hat of Fire Acuity", "fire damage makes his next spells harder to resist. One Scorching Ray stacks it up"),
+                ("The Protecty Sparkswall", "+1 spell save DC"),
+                ("Daredevil Gloves", "+1 to hit with spells"),
+            ]),
+            (2, &[
+                ("Ne'er Misser", "a Magic Missile without a spell slot, from the ranged slot"),
+                ("Callous Glow Ring", "+2 on every dart against anyone standing in light"),
+                ("Cloak of Protection", "+1 AC and saves"),
+            ]),
+            (3, &[
+                ("Markoheshkir", "+1 to hit and DC, and one spell without a slot"),
+                ("Hood of the Weave", "+2 to hit and DC. Keep Hat of Fire Acuity if you mostly cast fire"),
+                ("Robe of the Weave", "+1 to hit and DC, and +2 AC"),
+                ("Cloak of The Weave", "+1 to hit and DC"),
+                ("Amulet of The Devout", "+2 spell save DC. It isn't only for clerics"),
+                ("Helldusk Gloves", "+1 to hit and DC"),
+            ]),
         ],
         style: None,
         against: &[],
@@ -232,7 +425,22 @@ pub const BUILDS: &[Build] = &[
         steps: &[("Druid", "Circle of the Moon", 12)],
         feats: &[(4, "Tavern Brawler", "Constitution +1"), (8, "Ability Improvement", "Wisdom +2"), (12, "Resilient", "Constitution, for concentration")],
         picks: &[(1, &["Guidance", "Healing Word"]), (3, &["Moonbeam", "Spike Growth"]), (5, &["Call Lightning"]), (9, &["Conjure Elemental"]), (11, &["Heroes' Feast"])],
-        gear: &[(1, &["Shapeshifter's Boon Ring", "Broodmother's Revenge"]), (3, &["Armour of Moonbasking", "Shapeshifter Hat", "Cloak of The Weave"])],
+        gear: &[
+            (1, &[
+                ("Shapeshifter's Boon Ring", "+1d4 on every check while changed"),
+                ("Haste Helm", "movement before he changes"),
+            ]),
+            (2, &[
+                ("Cloak of Protection", "+1 AC and saves"),
+                ("Khalid's Gift", "+1 Wisdom, if Jaheira doesn't need it"),
+            ]),
+            (3, &[
+                ("Armour of Moonbasking", "22 temporary HP each time he changes, +2 AC and advantage against spells. It keeps working in beast form"),
+                ("Shapeshifter Hat", "one more Wild Shape a day"),
+                ("Amulet of The Devout", "+2 DC for the spell he casts before changing"),
+                ("Cloak of The Weave", "+1 DC for the same"),
+            ]),
+        ],
         style: None,
         against: &[],
         keep: ("", 0),
@@ -251,7 +459,27 @@ pub const BUILDS: &[Build] = &[
         steps: &[("Druid", "Circle of the Land", 12)],
         feats: &[(4, "War Caster", "Keeps Call Lightning up"), (8, "Ability Improvement", "Wisdom +2"), (12, "Ability Improvement", "Wisdom +1, Constitution +1")],
         picks: &[(1, &["Create or Destroy Water", "Healing Word"]), (3, &["Spike Growth"]), (5, &["Call Lightning"]), (7, &["Ice Storm"]), (9, &["Insect Plague"]), (11, &["Heroes' Feast", "Sunbeam"])],
-        gear: &[(2, &["Yuan-ti Scale Mail"]), (3, &["Markoheshkir", "Hood of the Weave", "Cloak of The Weave", "Amulet of The Devout"])],
+        gear: &[
+            (1, &[
+                ("Melf's First Staff", "+1 to hit and DC"),
+                ("Gloves of Belligerent Skies", "lightning damage also knocks enemies prone in the end"),
+                ("Boots of Elemental Momentum", "movement each time she deals lightning or cold damage"),
+                ("Haste Helm", "movement in the first turns"),
+            ]),
+            (2, &[
+                ("Khalid's Gift", "+1 Wisdom, and she can't be cursed. Made for her"),
+                ("Yuan-ti Scale Mail", "good AC with no penalty to Stealth"),
+                ("Cloak of Protection", "+1 AC and saves"),
+            ]),
+            (3, &[
+                ("Markoheshkir", "+1 DC, one spell without a slot, and it can be tuned to lightning"),
+                ("Hood of the Weave", "+2 to hit and DC"),
+                ("Amulet of The Devout", "+2 spell save DC"),
+                ("Armour of Landfall", "+1 spell save DC, and advantage on the saves that keep Call Lightning up"),
+                ("Cloak of The Weave", "+1 to hit and DC"),
+                ("Helldusk Gloves", "+1 to hit and DC"),
+            ]),
+        ],
         style: None,
         against: &[],
         keep: ("", 0),
@@ -269,7 +497,23 @@ pub const BUILDS: &[Build] = &[
         steps: &[("Ranger", "Gloom Stalker", 5), ("Rogue", "Assassin", 4), ("Fighter", "Battle Master", 3)],
         feats: &[(4, "Sharpshooter", "Turn its -5 to hit, +10 damage on"), (9, "Ability Improvement", "Dexterity +2")],
         picks: &[(2, &["Archery", "Hunter's Mark"]), (12, &["Precision Attack", "Trip Attack", "Menacing Attack"])],
-        gear: &[(1, &["Gloves of Archery", "Haste Helm", "Caustic Band"]), (2, &["Risky Ring", "Killer's Sweetheart"]), (3, &["Armour of Agility", "Helldusk Helmet", "Helldusk Boots"])],
+        gear: &[
+            (1, &[
+                ("Caustic Band", "+2 acid on every hit"),
+            ]),
+            (2, &[
+                ("Risky Ring", "advantage on every attack. Saves get worse, so take it off when enemies cast. Pays back Sharpshooter's -5"),
+            ]),
+            (3, &[
+                ("The Dead Shot", "proficiency counts twice to hit, and it crits on 19. More damage than Gontr Mael"),
+                ("Helldusk Gloves", "+1d6 fire on every hit"),
+                ("Sarevok's Horned Helmet", "crits on one number lower again, so 18 with the bow above"),
+                ("Armour of Agility", "AC 22 with his Dexterity, and +2 on every save"),
+                ("Shade-Slayer Cloak", "one number lower again on the shot from hiding"),
+                ("Amulet of Greater Health", "Constitution 23: a lot more HP, and advantage on those saves"),
+                ("Helldusk Boots", "turns a failed save into a success, once a turn as a reaction"),
+            ]),
+        ],
         style: Some(Style::Bow),
         against: &["Fighter", "Rogue", "Ranger"],
         keep: ("Ranger", 5),
@@ -285,7 +529,7 @@ pub const BUILDS: &[Build] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{Class, Db};
+    use crate::db::Class;
     use crate::minmax;
 
     #[test]
@@ -357,7 +601,7 @@ mod tests {
                 }
             }
             for (act, names) in b.gear {
-                for name in *names {
+                for (name, _) in *names {
                     let found: Vec<_> = r.items.iter().filter(|i| i.name == *name && !i.spare).collect();
                     match found[..] {
                         [] => wrong.push(format!("{}: no item {name}", b.who)),
@@ -370,8 +614,39 @@ mod tests {
             }
             if let Some(style) = b.style {
                 let s = b.split(12);
-                let best = minmax::weapons(&db, &p, &s, style, b.score(), 17, 3).first().map(|x| x.0);
-                let all = minmax::splits(b.against, b.keep, style, best, b.score(), 17);
+                let fx = b.bonus(&db, 3);
+                let best = minmax::weapons(&db, &p, &s, style, b.who, b.score(), 17, 3, &fx).first().map(|x| x.0);
+                let whole = fx + best.map(|i| effects(&db, i, style, b.who)).unwrap_or_default();
+                let all = minmax::splits(b.against, b.keep, style, best, b.score(), 17, &whole);
+                // nothing left out that would help much more than what's worn there
+                // Minsc only joins in act 3
+                for act in (if b.who == "Minsc" { 3 } else { 1 })..=3 {
+                    let on = b.wear(&db, act);
+                    let arm = minmax::weapons(&db, &p, &s, style, b.who, b.score(), 17, act, &b.bonus(&db, act)).first().map(|x| x.0);
+                    let sum = |on: &[&Item]| on.iter().map(|i| effects(&db, i, style, b.who)).chain(arm.map(|i| effects(&db, i, style, b.who))).fold(Fx::default(), |a, b| a + b);
+                    let now = minmax::damage(&s, style, arm, b.score(), 17, &sum(&on)).unwrap().fight();
+                    println!("  act {act}: {now:.0} with {} and {}", arm.map_or("nothing", |i| &i.name), on.iter().map(|i| i.name.as_str()).collect::<Vec<_>>().join(", "));
+                    for (i, _) in minmax::gear(&db, &p, &s, style, b.who, arm, b.score(), 17, act, &Fx::default()) {
+                        let spot = slot(i).unwrap().0;
+                        if spot == "Armour" {
+                            continue; // worn to not die
+                        }
+                        for k in (0..on.len()).filter(|k| slot(on[*k]).unwrap().0 == spot).map(Some).chain([None]) {
+                            if k.is_none() && on.iter().filter(|o| slot(o).unwrap().0 == spot).count() >= slot(i).unwrap().1 {
+                                continue;
+                            }
+                            let mut other: Vec<&Item> = on.iter().enumerate().filter(|(n, o)| Some(*n) != k && o.id != i.id).map(|x| *x.1).collect();
+                            other.push(i);
+                            let then = minmax::damage(&s, style, arm, b.score(), 17, &sum(&other)).unwrap().fight();
+                            if then > now * 1.02 {
+                                println!("    {} instead of {}: {then:.0}", i.name, k.map_or("nothing", |k| &on[k].name));
+                            }
+                            if then > now * 1.05 {
+                                wrong.push(format!("{} act {act}: {} instead of {} does {then:.0}, not {now:.0}", b.who, i.name, k.map_or("nothing", |k| &on[k].name)));
+                            }
+                        }
+                    }
+                }
                 let mine = all.iter().find(|x| x.0 == s).map(|x| x.1.fight()).unwrap_or(0.0);
                 println!("{}: {} does {mine:.0}, best is {} with {:.0}", b.who, minmax::name(&s), minmax::name(&all[0].0), all[0].1.fight());
                 if mine < all[0].1.fight() * 0.97 {
