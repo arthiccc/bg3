@@ -1,4 +1,5 @@
-//! One plan for each companion, and a second one for Astarion. The class splits
+//! One plan for each companion for damage, one for staying alive, and a second
+//! archer for Astarion. The class splits
 //! and the damage gear come out of `minmax`, the rest is checked against the
 //! game's files by the tests at the bottom.
 
@@ -26,7 +27,24 @@ pub struct Build {
     pub play: &'static [&'static str],
 }
 
+/// Everyone's plans, the first one is the usual one.
+pub fn plans(who: &str) -> impl Iterator<Item = (usize, &'static Build)> {
+    let me = who.split(',').next().unwrap_or(who).to_string();
+    BUILDS.iter().enumerate().filter(move |(_, b)| b.who.split(',').next() == Some(&*me))
+}
+
+/// An item of a plan. Some names are used twice, then it's the one that does
+/// something: there's an Emerald Ring that's only a ring.
+pub fn item<'a>(db: &'a Db, name: &str) -> Option<&'a Item> {
+    let all = || db.normal.items.iter().filter(|i| i.name == name && !i.spare);
+    all().find(|i| !i.boosts.is_empty() || !i.passives.is_empty()).or_else(|| all().next())
+}
+
 impl Build {
+    /// Made to stay alive, not to do damage.
+    pub fn survivor(&self) -> bool {
+        self.who.ends_with(", survivor")
+    }
     /// Class levels once the character is `level`.
     pub fn split(&self, level: u32) -> Split {
         let (mut s, mut left) = ([0; 7], level);
@@ -56,7 +74,7 @@ impl Build {
     pub fn wear<'a>(&self, db: &'a Db, act: u32) -> Vec<&'a Item> {
         let mut on: Vec<&Item> = vec![];
         let names = self.gear.iter().filter(|g| g.0 <= act).flat_map(|g| g.1);
-        for i in names.filter_map(|(n, _)| db.normal.items.iter().find(|i| i.name == *n && !i.spare)) {
+        for i in names.filter_map(|(n, _)| item(db, n)) {
             let Some((spot, most)) = slot(i) else { continue };
             let same: Vec<usize> = (0..on.len()).filter(|k| slot(on[*k]).is_some_and(|x| x.0 == spot)).collect();
             if same.len() >= most {
@@ -124,6 +142,46 @@ pub const BUILDS: &[Build] = &[
             "Trip first: everyone in melee then attacks with advantage",
             "Action Surge on turn one, on the most dangerous target",
             "Rage doesn't work in heavy armour, so stay in medium armour if you take level 12 as Barbarian. In heavy armour, take Fighter 12 instead",
+        ],
+    },
+    Build {
+        who: "Lae'zel, survivor",
+        title: "Fighter who won't fall over",
+        pitch: "Rerolls failed saves, halves weapon hits in a rage, and gets across the field without touching the bad floor.",
+        scores: [17, 14, 16, 8, 10, 8],
+        steps: &[("Fighter", "Battle Master", 5), ("Barbarian", "", 2), ("Fighter", "Battle Master", 5)],
+        feats: &[(4, "Tough", "24 more HP by level 12"), (8, "Mobile", "+3 m movement, and leaving melee is free after an attack"), (10, "Lucky", "Three rerolls a day. Save them for saves and natural 1s")],
+        picks: &[(1, &["Defence"]), (3, &["Precision Attack", "Rally", "Evasive Footwork"])],
+        gear: &[
+            (1, &[
+                ("Silver Sword of the Astral Plane", "still the best sword until act 3"),
+                ("Adamantine Scale Mail", "no crits on her, and attackers are left reeling"),
+                ("Emerald Ring", "+3 m movement, all the time"),
+                ("Hoarfrost Boots", "can't slip on ice. Grease still needs a save"),
+                ("Haste Helm", "more movement for the first three turns"),
+                ("Amulet of Misty Step", "out of a surface, or off a ledge, without touching it"),
+            ]),
+            (2, &[
+                ("Ring of Free Action", "grease, mud and webs don't slow, and no paralysis"),
+                ("Cloak of Protection", "+1 AC and saves"),
+            ]),
+            (3, &[
+                ("Balduran's Giantslayer", "+3, and her Strength counts twice"),
+                ("Gauntlets of Frost Giant Strength", "Strength 23, which also helps against shoves"),
+                ("Armour of Agility", "all of Dexterity counts for AC, and +2 on every save"),
+                ("Boots of Persistence", "+3 m movement, nothing slows it, no paralysis, +1 Dexterity saves"),
+                ("Helm of Balduran", "+1 AC and saves, no crits, no stuns, heals 2 a turn"),
+                ("Amulet of Greater Health", "Constitution 23: the most HP one item gives, and advantage on those saves"),
+            ]),
+        ],
+        style: None,
+        against: &[],
+        keep: ("", 0),
+        play: &[
+            "Danger Sense gives advantage on Dexterity saves against surfaces, traps and spells. That's what keeps her up on ice and grease",
+            "Reckless Attack gives advantage, so a natural 1 goes from 1 in 20 to 1 in 400. Enemies get advantage back, so rage first",
+            "Indomitable rerolls one failed save a day",
+            "Githyanki can jump far and cast Misty Step. Go over a surface instead of through it",
         ],
     },
     Build {
@@ -215,6 +273,45 @@ pub const BUILDS: &[Build] = &[
         ],
     },
     Build {
+        who: "Astarion, survivor",
+        title: "Thief whose worst roll is a 10",
+        pitch: "The one for locks, traps, lies and interrogations. Reliable Talent makes every die at least a 10 on skills he knows.",
+        scores: [8, 17, 14, 8, 12, 15],
+        steps: &[("Rogue", "Thief", 12)],
+        feats: &[(4, "Actor", "Charisma +1. Deception counts proficiency twice"), (8, "Mobile", "+3 m movement, and leaving melee is free after an attack"), (10, "Ability Improvement", "Dexterity +2"), (12, "Tough", "24 more HP")],
+        picks: &[],
+        gear: &[
+            (1, &[
+                ("Firestoker", "a hand crossbow for one hand"),
+                ("Gloves of Thievery", "advantage on locks and pickpocketing"),
+                ("Emerald Ring", "+3 m movement, all the time"),
+                ("Disintegrating Night Walkers", "can't slip on grease or ice, can't be webbed, and Misty Step"),
+                ("Haste Helm", "more movement for the first three turns"),
+            ]),
+            (2, &[
+                ("Hellfire Hand Crossbow", "+2. Yurgir has it"),
+                ("Ring of Geniality", "+1 Persuasion and Deception"),
+                ("Cloak of Protection", "+1 AC and saves"),
+            ]),
+            (3, &[
+                ("Jannath's Hat", "advantage on Persuasion and Deception. It's in the bank's vaults"),
+                ("Elegant Studded Leather", "AC 14 plus Dexterity, acts earlier, and can cast Shield"),
+                ("Amulet of Greater Health", "Constitution 23: the most HP one item gives, and advantage on those saves"),
+            ]),
+        ],
+        style: None,
+        against: &[],
+        keep: ("", 0),
+        play: &[
+            "Put Rogue expertise in Persuasion and Sleight of Hand, then Deception is already doubled by Actor",
+            "Start the conversation with him. The one who talks is the one who rolls",
+            "Someone else casts Guidance on him first: +1d4 on every check, and it's free",
+            "Reliable Talent comes at Rogue 11. Until then keep inspiration for the big rolls",
+            "Two bonus actions means Dash twice and still attack. Hide for advantage, so a natural 1 is 1 in 400",
+            "Evasion at level 7: half damage becomes none when he makes a Dexterity save",
+        ],
+    },
+    Build {
         who: "Karlach",
         title: "Berserker thrower",
         pitch: "Throws a weapon that flies back, up to four times a turn. Tavern Brawler counts Strength twice, so she hardly ever misses.",
@@ -252,6 +349,47 @@ pub const BUILDS: &[Build] = &[
             "Frenzied Throw uses the bonus action and knocks the target prone. Thief gives a second one",
             "Drink a strength elixir every long rest, it raises hit chance and damage twice over",
             "Dwarven Thrower's extra damage only works for dwarves",
+        ],
+    },
+    Build {
+        who: "Karlach, survivor",
+        title: "Bear Heart, too angry to die",
+        pitch: "Half damage from everything but psychic while raging, on top of more HP than any other plan here.",
+        scores: [17, 14, 16, 8, 10, 8],
+        steps: &[("Barbarian", "Wildheart", 12)],
+        feats: &[(4, "Tough", "24 more HP by level 12"), (8, "Mobile", "+3 m movement, and leaving melee is free after an attack"), (12, "Ability Improvement", "Strength +2")],
+        picks: &[(3, &["Bear Heart"]), (6, &["Aspect of the Beast: Crocodile"]), (10, &["Aspect of the Beast: Elk"])],
+        gear: &[
+            (1, &[
+                ("Everburn Blade", "from the very first fight, if you get Zhalk to drop it"),
+                ("Emerald Ring", "+3 m movement, all the time"),
+                ("Hoarfrost Boots", "can't slip on ice. Grease still needs a save"),
+                ("Haste Helm", "more movement for the first three turns"),
+                ("Amulet of Misty Step", "out of a surface, or off a ledge, without touching it"),
+            ]),
+            (2, &[
+                ("The Mighty Cloth", "can't be pushed, and +2 Strength. Works with Unarmoured Defence"),
+                ("Ring of Free Action", "grease, mud and webs don't slow, and no paralysis"),
+                ("Cloak of Protection", "+1 AC and saves"),
+            ]),
+            (3, &[
+                ("Balduran's Giantslayer", "+3, and her Strength counts twice"),
+                ("Gauntlets of Frost Giant Strength", "Strength 23"),
+                ("Bonespike Garb", "2 less from every hit, and 15 temporary HP each rage"),
+                ("Helldusk Boots", "can't be pushed or knocked prone at all, rough ground doesn't slow, and a reaction turns a failed save into a success"),
+                ("Helm of Balduran", "+1 AC and saves, no crits, no stuns, heals 2 a turn"),
+                ("Amulet of Greater Health", "Constitution 23: the most HP one item gives, and advantage on those saves"),
+            ]),
+        ],
+        style: None,
+        against: &[],
+        keep: ("", 0),
+        play: &[
+            "Rage on turn one, every fight. All her toughness hangs on it, and it ends if she neither attacks nor gets hit",
+            "Aspect of the Crocodile gives advantage against slipping, even when she isn't raging",
+            "Reckless Attack every turn. Enemies get advantage back, but they only do half",
+            "Relentless Rage at level 11: the hit that would drop her leaves her at 1 HP",
+            "Fast Movement needs no heavy armour, so never put any on",
         ],
     },
     Build {
@@ -296,6 +434,46 @@ pub const BUILDS: &[Build] = &[
         ],
     },
     Build {
+        who: "Minthara, survivor",
+        title: "Ancients paladin, the party's umbrella",
+        pitch: "Her aura adds Charisma to every save, for her and whoever stays close. That covers slipping, spells and traps at once.",
+        scores: [16, 10, 14, 8, 8, 17],
+        steps: &[("Paladin", "Oath of the Ancients", 12)],
+        feats: &[(4, "Ability Improvement", "Charisma +2"), (8, "Tough", "24 more HP by level 12"), (12, "Ability Improvement", "Charisma +1, Constitution +1")],
+        picks: &[(2, &["Defence"])],
+        gear: &[
+            (1, &[
+                ("Blood of Lathander", "+3, and heals her once when she drops"),
+                ("Adamantine Splint Armour", "no crits on her, and 2 less from every hit"),
+                ("Safeguard Shield", "+1 on every save"),
+                ("Emerald Ring", "+3 m movement, all the time"),
+                ("Haste Helm", "more movement for the first three turns"),
+                ("Amulet of Misty Step", "out of a surface, or off a ledge, without touching it"),
+            ]),
+            (2, &[
+                ("Ketheric's Shield", "advantage on Dexterity saves, the ones that keep you standing. +1 spell save DC"),
+                ("Ring of Geniality", "+1 Persuasion and Deception"),
+                ("Cloak of Protection", "+1 AC and saves"),
+            ]),
+            (3, &[
+                ("Birthright", "+2 Charisma, up to 22. Goes into the aura and into talking"),
+                ("Armour of Persistence", "AC 20, half damage from weapons, and 2 less on top"),
+                ("Helldusk Boots", "can't be pushed or knocked prone at all, rough ground doesn't slow, and a reaction turns a failed save into a success"),
+                ("Amulet of Greater Health", "Constitution 23: the most HP one item gives, and advantage on those saves"),
+            ]),
+        ],
+        style: None,
+        against: &[],
+        keep: ("", 0),
+        play: &[
+            "Keep everyone within 3 m when the floor or a caster is the problem",
+            "Aura of Warding at level 7: the party takes half damage from spells",
+            "Take Persuasion and Intimidation at level 1. She's your second-best talker",
+            "Shield and one-handed mace, not a two-hander. She's here to stand",
+            "Lay on Hands and Misty Step both work on someone stuck in a bad spot: heal them, or go get them",
+        ],
+    },
+    Build {
         who: "Wyll",
         title: "Sorlock",
         pitch: "Eldritch Blast twice a turn. Each beam adds Charisma, and every bonus from gear counts per beam.",
@@ -334,6 +512,46 @@ pub const BUILDS: &[Build] = &[
             "Repelling Blast pushes enemies off ledges, which skips their HP entirely",
             "Turn spare spell slots into sorcery points between fights",
             "Potent Robe adds Charisma to cantrip damage again. It's the biggest single upgrade",
+        ],
+    },
+    Build {
+        who: "Wyll, survivor",
+        title: "Fiend warlock who talks his way out",
+        pitch: "The best at conversations without a rogue: high Charisma, both talking skills, and 1d10 on a check when it matters.",
+        scores: [10, 14, 14, 8, 12, 17],
+        steps: &[("Warlock", "The Fiend", 12)],
+        feats: &[(4, "Ability Improvement", "Charisma +2"), (8, "Actor", "Charisma +1. Deception counts proficiency twice"), (12, "Tough", "24 more HP")],
+        picks: &[(1, &["Eldritch Blast", "Friends"]), (2, &["Beguiling Influence", "Repelling Blast"])],
+        gear: &[
+            (1, &[
+                ("The Protecty Sparkswall", "+1 spell save DC"),
+                ("Emerald Ring", "+3 m movement, all the time"),
+                ("Hoarfrost Boots", "can't slip on ice. Grease still needs a save"),
+                ("Haste Helm", "more movement for the first three turns"),
+                ("Amulet of Misty Step", "out of a surface, or off a ledge, without touching it"),
+            ]),
+            (2, &[
+                ("Potent Robe", "temporary HP every turn, +1 AC, and more damage on each beam"),
+                ("Ring of Geniality", "+1 Persuasion and Deception"),
+                ("Cloak of Protection", "+1 AC and saves"),
+            ]),
+            (3, &[
+                ("Birthright", "+2 Charisma, up to 22"),
+                ("Helldusk Gloves", "+1 to hit and DC"),
+                ("Helldusk Boots", "can't be pushed or knocked prone at all, rough ground doesn't slow, and a reaction turns a failed save into a success"),
+                ("Amulet of Greater Health", "Constitution 23: the most HP one item gives, and advantage on those saves"),
+            ]),
+        ],
+        style: None,
+        against: &[],
+        keep: ("", 0),
+        play: &[
+            "Beguiling Influence gives Persuasion and Deception, so take other skills at level 1",
+            "Dark One's Own Luck, from level 6: +1d10 on a check. Switch it on before the talk, it's back after a short rest",
+            "For an interrogation: Guidance from a friend, his 1d10, then inspiration if it still fails",
+            "Friends gives advantage, but they'll know after. Only on people you won't meet again",
+            "Tyrannical Jackboots are +1 on every Charisma check. Put them on for the talk, then change back",
+            "Repelling Blast pushes enemies into the bad floor instead of you",
         ],
     },
     Build {
@@ -378,6 +596,45 @@ pub const BUILDS: &[Build] = &[
         ],
     },
     Build {
+        who: "Shadowheart, survivor",
+        title: "Life cleric, the safety net",
+        pitch: "Nobody stays down on her watch. She hands out the buffs the other builds lean on.",
+        scores: [14, 12, 14, 8, 17, 10],
+        steps: &[("Cleric", "Life Domain", 12)],
+        feats: &[(4, "War Caster", "Advantage on saves to keep a spell up"), (8, "Ability Improvement", "Wisdom +2"), (12, "Tough", "24 more HP")],
+        picks: &[(1, &["Guidance", "Resistance", "Bless", "Sanctuary"]), (3, &["Aid", "Enhance Ability"]), (7, &["Freedom of Movement", "Death Ward"]), (11, &["Heroes' Feast"])],
+        gear: &[
+            (1, &[
+                ("Blood of Lathander", "+3, and heals her once when she drops"),
+                ("Adamantine Splint Armour", "no crits on her, and 2 less from every hit"),
+                ("The Whispering Promise", "anyone she heals gets +1d4 to hit and on saves"),
+                ("Safeguard Shield", "+1 on every save"),
+                ("Emerald Ring", "+3 m movement, all the time"),
+                ("Haste Helm", "more movement for the first three turns"),
+            ]),
+            (2, &[
+                ("Ketheric's Shield", "advantage on Dexterity saves, the ones that keep you standing. +1 spell save DC"),
+                ("Cloak of Protection", "+1 AC and saves"),
+            ]),
+            (3, &[
+                ("Armour of Persistence", "AC 20, half damage from weapons, and 2 less on top"),
+                ("Helm of Balduran", "+1 AC and saves, no crits, no stuns, heals 2 a turn"),
+                ("Boots of Persistence", "+3 m movement, nothing slows it, no paralysis, +1 Dexterity saves"),
+                ("Amulet of Greater Health", "Constitution 23: the most HP one item gives, and advantage on those saves"),
+            ]),
+        ],
+        style: None,
+        against: &[],
+        keep: ("", 0),
+        play: &[
+            "Every morning: Aid at the highest slot, Death Ward on the one who dies most, Heroes' Feast from level 11",
+            "Freedom of Movement on whoever has to cross ice, grease or webs",
+            "Guidance before every check, for anyone. Enhance Ability gives advantage on top",
+            "Bless is +1d4 to hit and on saves, for three people. It beats most of what she could do to an enemy",
+            "If someone goes down in fire or acid, pull them up with Healing Word from outside it",
+        ],
+    },
+    Build {
         who: "Gale",
         title: "Evoker",
         pitch: "Area spells that never hurt your own party, and Magic Missile that never misses.",
@@ -418,6 +675,44 @@ pub const BUILDS: &[Build] = &[
         ],
     },
     Build {
+        who: "Gale, survivor",
+        title: "Diviner who already knows the roll",
+        pitch: "Two dice a day are rolled in advance. Use a high one on your own save, or a low one on theirs.",
+        scores: [10, 14, 14, 17, 12, 8],
+        steps: &[("Wizard", "Divination", 12)],
+        feats: &[(4, "Lucky", "Three rerolls a day, on top of Portent"), (8, "Ability Improvement", "Intelligence +2"), (12, "Tough", "24 more HP")],
+        picks: &[(1, &["Longstrider", "Shield", "Feather Fall", "Mage Armour", "Grease"]), (2, &["Portent"]), (3, &["Misty Step"]), (5, &["Counterspell", "Haste"]), (7, &["Dimension Door"])],
+        gear: &[
+            (1, &[
+                ("Melf's First Staff", "+1 to hit and DC"),
+                ("The Protecty Sparkswall", "+1 spell save DC"),
+                ("Emerald Ring", "+3 m movement, all the time"),
+                ("Disintegrating Night Walkers", "can't slip on grease or ice, can't be webbed, and Misty Step"),
+                ("Haste Helm", "more movement for the first three turns"),
+            ]),
+            (2, &[
+                ("Ring of Free Action", "grease, mud and webs don't slow, and no paralysis"),
+                ("Cloak of Protection", "+1 AC and saves"),
+            ]),
+            (3, &[
+                ("Robe of Supreme Defences", "while concentrating, Intelligence is added to every save, and +1 AC"),
+                ("The Pointy Hat", "adds his Intelligence to Persuasion"),
+                ("Helldusk Boots", "can't be pushed or knocked prone at all, rough ground doesn't slow, and a reaction turns a failed save into a success"),
+                ("Amulet of Greater Health", "Constitution 23: the most HP one item gives, and advantage on those saves"),
+            ]),
+        ],
+        style: None,
+        against: &[],
+        keep: ("", 0),
+        play: &[
+            "Longstrider on everyone after each long rest: +3 m, no concentration, and it lasts all day",
+            "A Portent die works on saves and attacks, not on dialogue checks",
+            "Keep a concentration spell up from act 3. The robe turns it into a big bonus on every save",
+            "Fly over the bad floor, or Dimension Door past it with one friend",
+            "Now you're the one with Grease. Put it under them",
+        ],
+    },
+    Build {
         who: "Halsin",
         title: "Moon druid brawler",
         pitch: "A second and third health bar that hits hard. Tavern Brawler works in beast forms.",
@@ -449,6 +744,43 @@ pub const BUILDS: &[Build] = &[
             "Owlbear from level 6, and Myrmidons from level 10. Tavern Brawler only counts for the Earth one",
             "Losing a form only costs the form, so stand in front",
             "Heroes' Feast after every long rest from level 11",
+        ],
+    },
+    Build {
+        who: "Halsin, survivor",
+        title: "Bear with a second and third health bar",
+        pitch: "Beast HP goes first, then his own. Two Barbarian levels let the bear rage.",
+        scores: [10, 14, 16, 8, 17, 8],
+        steps: &[("Druid", "Circle of the Moon", 10), ("Barbarian", "", 2)],
+        feats: &[(4, "Tough", "24 more HP by level 12"), (8, "Resilient", "Constitution, for concentration")],
+        picks: &[(1, &["Guidance", "Longstrider"]), (3, &["Enhance Ability"]), (7, &["Freedom of Movement"])],
+        gear: &[
+            (1, &[
+                ("Emerald Ring", "+3 m movement, all the time"),
+                ("Hoarfrost Boots", "can't slip on ice. Grease still needs a save"),
+                ("Haste Helm", "more movement for the first three turns"),
+                ("Amulet of Misty Step", "out of a surface, or off a ledge, without touching it"),
+            ]),
+            (2, &[
+                ("Ring of Free Action", "grease, mud and webs don't slow, and no paralysis"),
+                ("Cloak of Protection", "+1 AC and saves"),
+            ]),
+            (3, &[
+                ("Armour of Moonbasking", "22 temporary HP each time he changes, +2 AC, and advantage against spells. Keeps working in beast form"),
+                ("Shapeshifter Hat", "one more Wild Shape a day"),
+                ("Amulet of Greater Health", "Constitution 23: the most HP one item gives, and advantage on those saves"),
+            ]),
+        ],
+        style: None,
+        against: &[],
+        keep: ("", 0),
+        play: &[
+            "From level 10, change into a Myrmidon. They can't be knocked prone at all",
+            "Change before you walk onto the bad floor, not after",
+            "Rage works in every shape, as long as he had no heavy armour on when he changed",
+            "Danger Sense gives advantage on Dexterity saves, so he stays up on ice and grease as a bear too",
+            "Lunar Mend heals the bear with spell slots, as a bonus action",
+            "Longstrider before changing: +3 m, no concentration, all day",
         ],
     },
     Build {
@@ -490,6 +822,44 @@ pub const BUILDS: &[Build] = &[
         ],
     },
     Build {
+        who: "Jaheira, survivor",
+        title: "Land druid, the ground is hers",
+        pitch: "Rough ground doesn't slow her from level 6, and she brings the buffs that keep others upright.",
+        scores: [8, 14, 16, 8, 17, 10],
+        steps: &[("Druid", "Circle of the Land", 12)],
+        feats: &[(4, "Tough", "24 more HP by level 12"), (8, "Ability Improvement", "Wisdom +2"), (12, "Mobile", "+3 m movement")],
+        picks: &[(1, &["Guidance", "Longstrider"]), (3, &["Enhance Ability", "Spike Growth"]), (7, &["Freedom of Movement"]), (11, &["Heroes' Feast"])],
+        gear: &[
+            (1, &[
+                ("Vital Conduit Boots", "8 temporary HP with every concentration spell"),
+                ("Safeguard Shield", "+1 on every save"),
+                ("Emerald Ring", "+3 m movement, all the time"),
+                ("Haste Helm", "more movement for the first three turns"),
+                ("Amulet of Misty Step", "out of a surface, or off a ledge, without touching it"),
+            ]),
+            (2, &[
+                ("Yuan-ti Scale Mail", "all of her Dexterity counts for AC"),
+                ("Khalid's Gift", "+1 Wisdom, and she can't be cursed. Made for her"),
+                ("Ketheric's Shield", "advantage on Dexterity saves, the ones that keep you standing. +1 spell save DC"),
+                ("Cloak of Protection", "+1 AC and saves"),
+            ]),
+            (3, &[
+                ("Armour of Agility", "all of Dexterity counts for AC, and +2 on every save"),
+                ("Boots of Persistence", "+3 m movement, nothing slows it, no paralysis, +1 Dexterity saves"),
+                ("Helm of Balduran", "+1 AC and saves, no crits, no stuns, heals 2 a turn"),
+            ]),
+        ],
+        style: None,
+        against: &[],
+        keep: ("", 0),
+        play: &[
+            "Longstrider on everyone after each long rest: +3 m, no concentration, all day",
+            "Spike Growth and Sleet Storm make the floor the enemy's problem. She walks on it, they crawl",
+            "Freedom of Movement for the one who has to go in",
+            "Enhance Ability before a talk or a lock: advantage on that kind of check, so a natural 1 is 1 in 400",
+        ],
+    },
+    Build {
         who: "Minsc",
         title: "Gloom Stalker assassin",
         pitch: "Still a Ranger, with the strongest first turn of any archer: an extra shot, the action back, and Action Surge.",
@@ -522,6 +892,42 @@ pub const BUILDS: &[Build] = &[
             "Hide, then open with Dread Ambusher's extra shot",
             "Spend everything on turn one. He's an average archer after it",
             "Astarion's plan does more over a long fight. This one kills faster",
+        ],
+    },
+    Build {
+        who: "Minsc, survivor",
+        title: "Ranger with a bear's heart",
+        pitch: "Dexterity saves he's trained in, with advantage on them, and half damage in a rage. He stays standing where the others slide.",
+        scores: [8, 17, 16, 8, 14, 10],
+        steps: &[("Ranger", "Gloom Stalker", 8), ("Barbarian", "Wildheart", 4)],
+        feats: &[(4, "Tough", "24 more HP by level 12"), (8, "Ability Improvement", "Dexterity +2"), (12, "Mobile", "+3 m movement, and leaving melee is free after an attack")],
+        picks: &[(2, &["Archery", "Longstrider"]), (11, &["Bear Heart"])],
+        gear: &[
+            (1, &[
+                ("Emerald Ring", "+3 m movement, all the time"),
+                ("Haste Helm", "more movement for the first three turns"),
+                ("Amulet of Misty Step", "out of a surface, or off a ledge, without touching it"),
+            ]),
+            (2, &[
+                ("Ring of Free Action", "grease, mud and webs don't slow, and no paralysis"),
+                ("Cloak of Protection", "+1 AC and saves"),
+            ]),
+            (3, &[
+                ("Gontr Mael", "+3, and it can cast Celestial Haste"),
+                ("Armour of Agility", "all of Dexterity counts for AC, and +2 on every save"),
+                ("Boots of Persistence", "+3 m movement, nothing slows it, no paralysis, +1 Dexterity saves"),
+                ("Helm of Balduran", "+1 AC and saves, no crits, no stuns, heals 2 a turn"),
+                ("Amulet of Greater Health", "Constitution 23: the most HP one item gives, and advantage on those saves"),
+            ]),
+        ],
+        style: None,
+        against: &[],
+        keep: ("", 0),
+        play: &[
+            "He only joins in act 3, so respec him to this right away",
+            "Land's Stride: rough ground stops slowing him at Ranger 8",
+            "Rage works with a bow. It halves what he takes, and it only ends if he neither attacks nor gets hit",
+            "Dread Ambusher gives 3 m more on the first turn. Use it to get off the bad floor",
         ],
     },
 ];

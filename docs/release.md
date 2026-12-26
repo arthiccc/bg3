@@ -2,12 +2,12 @@ bg3 items, spells, enemies, quests, people, maps and builds. offline. reads ur o
 
 | | |
 |---|---|
-| **file** | [bg3.exe](https://github.com/arthiccc/bg3/releases/download/0.15.0/bg3.exe) |
+| **file** | [bg3.exe](https://github.com/arthiccc/bg3/releases/download/0.16.0/bg3.exe) |
 | **runs on** | windows 10 or 11, 64-bit (x64). no arm, 32-bit, mac or linux build |
 | **size** | @SIZE@ |
 | **type** | the app itself, not an installer or a zip |
 | **signed** | no, so windows will warn u (see below) |
-| **built by** | [github actions](https://github.com/arthiccc/bg3/actions/workflows/build.yml), from [this code](https://github.com/arthiccc/bg3/tree/0.15.0) |
+| **built by** | [github actions](https://github.com/arthiccc/bg3/actions/workflows/build.yml), from [this code](https://github.com/arthiccc/bg3/tree/0.16.0) |
 | **sha256** | `@SHA256@` |
 
 to check ur copy, run `Get-FileHash bg3.exe` in powershell. it should give the same sha256.
@@ -20,21 +20,21 @@ to check ur copy, run `Get-FileHash bg3.exe` in powershell. it should give the s
 
 **needs:** baldur's gate 3 on the same pc. if windows says `VCRUNTIME140.dll` is missing, install microsoft's [visual c++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). it never writes to the game folder.
 
-![astarion's two builds, w/ a reason under every item and what each one adds](https://raw.githubusercontent.com/arthiccc/bg3/main/docs/0.15.0.gif)
+![astarion's survivor plan next to his damage plan, then karlach, minthara and wyll](https://raw.githubusercontent.com/arthiccc/bg3/main/docs/0.16.0.gif)
 
-## new in 0.15.0
+## new in 0.16.0
 
-**builds got their gear redone.** the old lists were picked by hand. now the damage gear is checked against every magic item in the game, and each item says why it's there
+**everyone has a second build, for not dying.** the floor kills more people than the goblins do. so 10 new plans for hp, movement, staying on ur feet and passing checks. switch w/ the "staying alive" button on a companion's page
 
-- **item effects count now:** advantage, extra damage, wider crits, +to hit. so the dead shot beats gontr mael, and titanstring bow w/ the strength club is the best bow till act 3
-- **better picks:** balduran's giantslayer, horns of the berserker, dark justiciar gauntlets, gauntlets of frost giant strength, luminous gloves and more
-- **gear that adds damage:** a new list on every damage build. someone else already wearing it? take the next one
-- **second astarion build:** thief w/ a hand crossbow in each hand. about 10% more than the archer over three turns, unless u can ambush
-- **class splits:** if a split does more by giving up the character's own class, the page says so. for astarion that's fighter 11 / rogue 1, about 10% more
+- **staying alive table:** hp, movement, chance to slip, crits, and persuasion and deception odds, next to the damage plan. set the DC urself
+- **not slipping:** helldusk boots can't be knocked prone at all, and the night walkers ignore grease and ice. danger sense, minthara's aura and ketheric's shield help the rest
+- **talking:** astarion is the face now. at rogue 11 his worst roll is a 10, so w/ his gear a DC 20 persuasion or deception check always passes. wyll and minthara are next
+- **fewer natural 1s:** advantage takes them from 1 in 20 to 1 in 400. the plans say who gets it and how
+- **sharing:** items say who else wants them, cuz there's usually one of each
 
-caster gear (shadowheart, gale, halsin, jaheira) is still picked by hand from the item texts. the calculator only does attacks
+halfling luck rerolls 1s but no companion is a halfling, so that's only for ur own character. survivor gear is picked by hand from the item rules, the table does the maths
 
-locks, keys and puzzles came in [0.14.0](https://github.com/arthiccc/bg3/releases/tag/0.14.0).
+the damage builds got redone in [0.15.0](https://github.com/arthiccc/bg3/releases/tag/0.15.0).
 
 ## good to know
 

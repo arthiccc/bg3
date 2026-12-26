@@ -5,11 +5,11 @@ use std::rc::Rc;
 
 use eframe::egui::{self, Align2, Color32, FontId, Key, Modifiers, RichText, Sense, Stroke, StrokeKind, Ui, vec2};
 
-use crate::builds::{BUILDS, Build};
+use crate::builds::{BUILDS, Build, item, plans};
 use crate::db::{Class, Db, Rules, Spell};
 use crate::flow::Flow;
 use crate::pages::{ABILITIES, heading, minmax_name, modifier, rank, spell_rows};
-use crate::{App, DIM, GOLD, GOOD};
+use crate::{App, DIM, GOLD, GOOD, Tab};
 
 const NAMES: [&str; 6] = ["Strength", "Dexterity", "Constitution", "Intelligence", "Wisdom", "Charisma"];
 pub const EDGE: Color32 = Color32::from_rgb(120, 92, 48);
@@ -134,6 +134,18 @@ pub fn scores(b: &Build, level: u32) -> [i32; 6] {
     s
 }
 
+/// Who else would like it. There's one, and there are ten of them. It's the
+/// colony all over again.
+fn sharing(b: &Build, name: &str) -> String {
+    let who: Vec<&str> = BUILDS.iter().filter(|x| x.survivor() && x.who != b.who && x.gear.iter().flat_map(|g| g.1).any(|g| g.0 == name)).filter_map(|x| x.who.split(',').next()).collect();
+    match &who[..] {
+        [] => String::new(),
+        [all @ ..] if all.len() > 4 => format!("{} other survivors want it too", all.len()),
+        [one] => format!("{one} wants it too"),
+        [most @ .., last] => format!("{} and {last} want it too", most.join(", ")),
+    }
+}
+
 impl App {
     pub fn build_page(&mut self, ui: &mut Ui, db: &Db, r: &Rules) {
         let n = self.open.build.min(BUILDS.len() - 1);
@@ -144,13 +156,26 @@ impl App {
         let honour = self.f.honour;
         self.title(ui, db, b.who, "", Color32::WHITE, &format!("{} · {}", b.title, minmax_name(b)));
         ui.label(b.pitch);
+        if plans(b.who).count() > 1 {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                for (k, x) in plans(b.who) {
+                    let name = if x.survivor() { "Staying alive" } else { x.who.split_once(", ").map_or("Damage", |w| w.1) };
+                    let mut name = name.to_string();
+                    name[..1].make_ascii_uppercase();
+                    if ui.add(egui::Button::selectable(k == n, RichText::new(name).size(14.0)).min_size(vec2(96.0, 26.0))).on_hover_text(x.title).clicked() && k != n {
+                        self.visit(Tab::Builds, |o| o.build = k);
+                    }
+                }
+            });
+        }
         ui.add_space(8.0);
         // with room for three columns there's nothing left to hide behind tabs
         let mut flow = self.flow(ui, db, 400.0, 3);
         let whole = flow.columns >= 3;
         if !whole {
             ui.horizontal(|ui| {
-                for (p, name) in [(Part::Levels, "Level up"), (Part::Gear, "Gear"), (Part::Damage, "Damage"), (Part::Play, "How to play")] {
+                for (p, name) in [(Part::Levels, "Level up"), (Part::Gear, "Gear"), (Part::Damage, if b.survivor() { "Toughness" } else { "Damage" }), (Part::Play, "How to play")] {
                     if ui.add(egui::Button::selectable(self.plan.part == p, RichText::new(name).size(15.0)).min_size(vec2(96.0, 28.0))).clicked() {
                         self.plan.part = p;
                     }
@@ -169,6 +194,10 @@ impl App {
                 return;
             }
         }
+        // what a survivor's page is about goes first
+        if b.survivor() && open(self, Part::Damage) {
+            self.tough_part(ui, &mut flow, db, b);
+        }
         if open(self, Part::Play) {
             flow.part(ui, |ui| {
                 heading(ui, "How to play");
@@ -183,24 +212,35 @@ impl App {
                 flow.part(ui, |ui| {
                     heading(ui, &format!("Gear in act {act}"));
                     for (name, why) in *names {
-                        if let Some(i) = db.normal.items.iter().find(|i| i.name == *name && !i.spare) {
+                        if let Some(i) = item(db, name) {
                             ui.horizontal(|ui| self.item_link(ui, db, i));
                             let mut line = why.to_string();
                             line[..1].make_ascii_uppercase();
                             ui.horizontal_top(|ui| {
                                 ui.add_space(30.0);
-                                ui.vertical(|ui| ui.label(RichText::new(line).size(12.5).color(DIM)));
+                                ui.vertical(|ui| {
+                                    ui.label(RichText::new(line).size(12.5).color(DIM));
+                                    let also = if b.survivor() { sharing(b, name) } else { String::new() };
+                                    if !also.is_empty() {
+                                        ui.label(RichText::new(also).size(12.0).color(GOLD));
+                                    }
+                                });
                             });
                             ui.add_space(4.0);
                         }
                     }
                     if n + 1 == b.gear.len() {
-                        ui.label(RichText::new("Point at an item to see what it does").small().color(DIM));
+                        ui.label(
+                            RichText::new(if b.survivor() { "Point at an item to see what it does. There's one of most of these, so share them out: boots that can't slip go to whoever stands in front, the health amulet to the lowest Constitution" } else { "Point at an item to see what it does" })
+                                .small()
+                                .color(DIM),
+                        );
                     }
                 });
             }
         }
-        if open(self, Part::Damage) {
+        if open(self, Part::Damage) && !b.survivor() {
+            self.tough_part(ui, &mut flow, db, b);
             if self.ranks.as_ref().is_none_or(|k| k.build != n || k.ac != self.attack.ac) {
                 self.ranks = Some(rank(db, db.places.as_ref(), n, self.attack.ac));
             }
@@ -327,7 +367,11 @@ impl App {
                 };
                 p.circle(c, size, if on { Color32::from_rgb(96, 34, 34) } else { Color32::from_rgb(34, 28, 26) }, Stroke::new(if on { 2.5 } else { 1.5 }, ring));
                 p.text(c, Align2::CENTER_CENTER, l, FontId::proportional(16.0), if on { Color32::WHITE } else { Color32::from_gray(200) });
-                p.text(rect.center_bottom(), Align2::CENTER_BOTTOM, class, FontId::proportional((w / 4.6).clamp(8.5, 11.5)), if on { GOLD } else { DIM });
+                // twelve times Barbarian doesn't fit, and everyone got it the first time
+                if w >= 50.0 || l == 1 || b.step(l - 1).is_none_or(|x| x.0 != class) {
+                    let (at, side) = if w < 50.0 { (rect.left_bottom(), Align2::LEFT_BOTTOM) } else { (rect.center_bottom(), Align2::CENTER_BOTTOM) };
+                    p.text(at, side, class, FontId::proportional((w / 4.6).clamp(8.5, 11.5)), if on { GOLD } else { DIM });
+                }
                 let choices: Vec<&str> = every[l as usize - 1].iter().filter(|g| g.choose).map(|g| g.name.as_str()).collect();
                 if !choices.is_empty() {
                     p.circle_filled(c + vec2(13.0, -13.0), 4.5, GOOD);

@@ -27,6 +27,7 @@ mod steam;
 mod text;
 mod texture;
 mod tiles;
+mod tough;
 mod tree;
 mod voice;
 
@@ -234,6 +235,9 @@ struct App {
     zoom: f32,
     compare: Vec<String>,
     attack: Attack,
+    /// what the toughness table is worked out against
+    slip_dc: i32,
+    talk_dc: i32,
     ranks: Option<pages::Ranks>,
     /// the Builds tab: part of the page, character level, what's being explained
     plan: levelup::Plan,
@@ -333,6 +337,8 @@ impl App {
             zoom,
             compare: vec![],
             attack: Attack { ability: 3, proficiency: 2, hit: 0, damage: 0, ac: 15, crit: 20, edge: Edge::None, attacks: 1, both_hands: false },
+            slip_dc: 15,
+            talk_dc: 20,
             ranks: None,
             plan: Default::default(),
             map: None,

@@ -30,7 +30,7 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust). built w
 - **voice lines:** play any recorded line next to its text, or a whole part in a row. english only, straight from ur install
 - **easy to miss:** things on a timer, and the bonus xp stuff the journal never tells u about
 - **essentials:** what to always carry and how many, what not to sell, and a shopping list per act w/ which trader has it. tick stuff off as u get it. point at an item to see what it does
-- **builds:** a level 1 to 12 plan for all 10 companions, laid out like leveling up in the game. go level by level, see what to pick and what u get, and click anything to read what it does. the app works out the damage itself from ur game files: best weapons u can get by each act, damage per turn vs any AC, and every class split compared
+- **builds:** a level 1 to 12 plan for all 10 companions, laid out like leveling up in the game. go level by level, see what to pick and what u get, and click anything to read what it does. the app works out the damage itself from ur game files: best weapons u can get by each act, damage per turn vs any AC, and every class split compared. everyone also has a second plan for staying alive: more hp, more movement, not slipping on ice and grease, and passing dialogue checks, w/ the odds next to the damage plan's
 - **honour mode** switch, and what it changes on each page
 - **compare** up to 6 weapons or armour pieces side by side
 - **home:** pick the act ur in and jump to its quests, map, easy to miss stuff and shopping list. pin pages to keep them there
