@@ -23,6 +23,8 @@ pub struct Loot {
     pub tables: Vec<String>,
     pub trade: Vec<String>,
     pub contents: Vec<String>,
+    /// objects of the level it holds
+    pub refs: Vec<String>,
     pub equipment: String,
 }
 
@@ -43,6 +45,12 @@ pub struct Template {
     pub uses: Vec<String>,
     /// the spell for when it's smashed or thrown
     breaks: String,
+    /// which key opens it, or which locks it opens
+    pub key: String,
+    /// how hard it is to pick
+    pub lock: String,
+    /// "1" for keys
+    pub is_key: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
@@ -451,6 +459,9 @@ impl Db {
                         level: g("LevelOverride"),
                         title: g("Title"),
                         race: g("Race"),
+                        key: g("Key"),
+                        lock: g("LockDifficultyClassID"),
+                        is_key: g("IsKey"),
                         uses: uses.remove(&i).unwrap_or_default(),
                         breaks: breaks.remove(&i).unwrap_or_default(),
                         loot: Loot { equipment: g("Equipment"), ..loot.remove(&i).unwrap_or_default() },

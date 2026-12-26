@@ -17,7 +17,7 @@ const AFFINITIES: [(&str, &str); 6] =
     [("ALCH_Affinity_Fire", "Ashes"), ("ALCH_Affinity_Fey", "Essence"), ("ALCH_Affinity_Earth", "Salts"), ("ALCH_Affinity_Air", "Sublimate"), ("ALCH_Affinity_Water", "Suspension"), ("ALCH_Affinity_Shadow", "Vitriol")];
 
 /// Maps whose biggest named area isn't what they're about.
-const MAP_NAMES: [(&str, &str); 11] = [
+const MAP_NAMES: [(&str, &str); 18] = [
     ("WLD_Main_001", "The Wilderness"),
     ("UnderdarkSubs_C", "Grymforge"),
     ("Cave", "Zhentarim Hideout"),
@@ -29,7 +29,19 @@ const MAP_NAMES: [(&str, &str); 11] = [
     ("WLD_DenSubs_Zevlor", "Zevlor's Hideout"),
     ("Main", "Shattered Sanctum"),
     ("000", "Campsite"),
+    ("CazadorDungeon", "Cazador's Dungeon"),
+    ("Room1", "Sorcerous Vault"),
+    ("Room2", "Sorcerous Vault"),
+    ("Room3", "Sorcerous Vault"),
+    ("Room4", "Sorcerous Vault"),
+    ("Room5", "Sorcerous Vault"),
+    ("Room6", "Sorcerous Vault"),
 ];
+
+/// Places that only have pictures of their floors, and no map around them. The
+/// one named here is the map, other floors go on top of it.
+// Raphael doesn't put his house on the map. We found it anyway
+const LONE: [(&str, &str); 2] = [("FloorTrigger_HoH_Upper", "House of Hope"), ("FloorTrigger_ZhenatrimBasementLowerFloor", "Zhentarim Hideout - Lower Floor")];
 
 const WORLD: [(&str, &str); 10] = [
     ("TUT_Avernus_C", "Prologue"),
@@ -78,6 +90,15 @@ pub struct Place {
     pub quest: String,
     /// index into `Places::maps`
     pub map: Option<u16>,
+    /// index into `Places::locks`, when it's locked
+    pub lock: Option<u32>,
+}
+
+pub struct Lock {
+    /// Sleight of Hand to pick it. None when it can't be picked
+    pub dc: Option<u32>,
+    /// (name, place) of every key that opens it
+    pub keys: Vec<(String, u32)>,
 }
 
 /// One of the game's map images, and the part of the world it shows.
@@ -126,6 +147,7 @@ pub struct Places {
     pub people: HashMap<String, Vec<(String, String, String, u32)>>,
     pub warnings: Vec<String>,
     pub maps: Vec<Map>,
+    pub locks: Vec<Lock>,
     /// places of people who really are merchants. Nearly everyone has something to trade
     pub traders: Vec<u32>,
     /// loot tables with no owner in the level files, until the journal explains them
@@ -497,6 +519,9 @@ struct Object {
     level: String,
     called: String,
     race: String,
+    key: String,
+    lock: String,
+    is_key: String,
     global: bool,
     pose: Option<Pose>,
     loot: Loot,
@@ -524,6 +549,9 @@ fn objects(nodes: &[Node]) -> Vec<Object> {
                 level: g("LevelOverride"),
                 called: g("Title"),
                 race: g("Race"),
+                key: g("Key"),
+                lock: g("LockDifficultyClassID"),
+                is_key: g("IsKey"),
                 global: n.get("IsGlobal") == "1",
                 loot: Loot { equipment: g("Equipment"), ..Default::default() },
                 extents: floats(n.get("Extents")),
@@ -814,6 +842,20 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
         }
     }
 
+    let mut classes: HashMap<String, u32> = HashMap::new();
+    for m in MODULES {
+        for f in paks.list(&format!("Public/{m}/DifficultyClasses/"), "") {
+            for n in read(f)?.iter().filter(|n| n.id == "DifficultyClass") {
+                if let Some(dc) = n.get("Difficulties").split([' ', ';']).next().and_then(|d| d.parse().ok()) {
+                    classes.insert(n.get("UUID").to_string(), dc);
+                }
+            }
+        }
+    }
+    let mut lock_at: HashMap<(String, Option<u32>), u32> = HashMap::new(); // key and DC, lock
+    let mut loose: Vec<(String, String, String, u32)> = vec![]; // key: object, what it opens, name, place
+    let mut held: HashMap<String, u32> = HashMap::new(); // object, what or who has it
+
     let mut used: HashSet<String> = HashSet::new();
     let mut memo = HashMap::new();
     let mut folk: HashMap<String, Folk> = HashMap::new();
@@ -870,7 +912,9 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
                 if sheet.size[0] <= 0.0 || sheet.size[1] <= 0.0 || !had.insert(image.clone()) {
                     continue;
                 }
-                if !n.get("BuildingUUID").is_empty() || name.contains("_FloorTrigger_") {
+                if let Some(x) = LONE.iter().find(|x| name.contains(x.0)) {
+                    out.maps.push(Map { name: x.1.into(), act, sheet, floors: vec![], waypoints: vec![], quests: vec![] });
+                } else if !n.get("BuildingUUID").is_empty() || name.contains("_FloorTrigger_") {
                     floors.push((n.get("Floor").parse().unwrap_or(0), sheet));
                 } else if !["VFX", "AstralPlaneFull", "_CIN_", "Voices"].iter().any(|k| name.contains(k)) && sheet.size[0] > 15.0 {
                     // the name of the biggest named area on it, or of the level when there are many
@@ -933,7 +977,7 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
                     }
                     let Some(p) = &o.pose else { continue };
                     let p = pose.point(p.at);
-                    let base = Place { how: How::World, who: String::new(), act, area: area(p), at: Some((p[0].round() as i32, p[2].round() as i32)), event: moved.contains_key(&o.guid), roams: o.global && kind == "Characters", script: moved.get(&o.guid).cloned().unwrap_or_default(), quest: String::new(), map: on_map(&out.maps, p[0], p[2]).map(|m| m as u16) };
+                    let base = Place { how: How::World, who: String::new(), act, area: area(p), at: Some((p[0].round() as i32, p[2].round() as i32)), event: moved.contains_key(&o.guid), roams: o.global && kind == "Characters", script: moved.get(&o.guid).cloned().unwrap_or_default(), quest: String::new(), map: on_map(&out.maps, p[0], p[2]).map(|m| m as u16), lock: None };
                     let person = kind == "Characters";
                     let mut base = base;
                     // parked outside any named area until the story needs them: not a place to look
@@ -941,6 +985,20 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
                         (base.area, base.act, base.map) = (String::new(), "", None);
                     }
                     let who = title(o);
+                    // locks, and the keys for them
+                    let from = |own: &str, f: fn(&crate::db::Template) -> &String| if own.is_empty() { c.field(&o.template, f) } else { own.to_string() };
+                    let opens = from(&o.key, |t| &t.key);
+                    let is_key = !person && from(&o.is_key, |t| &t.is_key) == "1";
+                    if !person && !is_key {
+                        // locks the story opens have a key that doesn't exist
+                        let dc = classes.get(&from(&o.lock, |t| &t.lock)).copied().filter(|d| (1..=40).contains(d));
+                        if !opens.is_empty() {
+                            base.lock = Some(*lock_at.entry((opens.clone(), dc)).or_insert_with(|| {
+                                out.locks.push(Lock { dc, keys: vec![] });
+                                out.locks.len() as u32 - 1
+                            }));
+                        }
+                    }
                     let add = |out: &mut Places, how: How, who: &str| {
                         out.places.push(Place { how, who: who.to_string(), ..base.clone() });
                         out.places.len() as u32 - 1
@@ -983,6 +1041,12 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
                             let pick = |own: &str, f: fn(&crate::db::Template) -> &String| if own.is_empty() { c.field(&o.template, f) } else { own.to_string() };
                             out.people.entry(stats).or_default().push((who.clone(), pick(&o.icon, |t| &t.icon), pick(&o.level, |t| &t.level), at));
                         }
+                    } else if is_key && !opens.is_empty() {
+                        let place = add(&mut out, How::World, "");
+                        if let Some(to) = handed.get(&o.guid).filter(|t| !t.is_empty()) {
+                            owners.push((place, to.clone()));
+                        }
+                        loose.push((o.guid.clone(), opens.clone(), who.clone(), place));
                     } else if let Some(id) = if o.stats.is_empty() { stats_of(&o.template) } else { Some(o.stats.clone()) } {
                         // parked off the map until a script hands it over
                         let place = match handed.get(&o.guid).filter(|_| base.area.starts_with(&level_name)) {
@@ -1001,8 +1065,15 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
                     let who = if who.is_empty() { text::words(&o.name) } else { who };
                     let loot = c.loot(&o.template, &o.loot);
                     let holds = if person { How::Carried } else { How::Inside };
-                    if !loot.contents.is_empty() {
+                    if !loot.contents.is_empty() || !loot.refs.is_empty() {
                         let place = add(&mut out, holds, &who);
+                        held.extend(loot.refs.iter().map(|r| (r.clone(), place)));
+                        for t in loot.contents.iter().filter(|_| loot.refs.is_empty()).filter_map(|t| Some((t, c.templates.get(t)?))) {
+                            let opens = c.field(t.0, |t| &t.key);
+                            if !opens.is_empty() && c.field(t.0, |t| &t.is_key) == "1" {
+                                loose.push((String::new(), opens, c.say(&c.field(t.0, |t| &t.name), ""), place));
+                            }
+                        }
                         for id in loot.contents.iter().filter_map(|t| stats_of(t)) {
                             out.items.entry(id).or_default().push(Find { place, chance: Some(1.0), from_level: 0, amount: 1.0 });
                         }
@@ -1035,10 +1106,23 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
             (p.how, p.who) = (How::Carried, name.clone());
         }
     }
+    for (guid, opens, name, place) in loose {
+        let place = held.get(&guid).copied().unwrap_or(place);
+        for (_, l) in lock_at.iter().filter(|l| l.0.0 == opens) {
+            let keys = &mut out.locks[*l as usize].keys;
+            let same = |k: &(String, u32)| {
+                let (a, b) = (&out.places[k.1 as usize], &out.places[place as usize]);
+                (a.how, &a.who, &a.area, a.at) == (b.how, &b.who, &b.area, b.at)
+            };
+            if !keys.iter().any(same) {
+                keys.push((name.clone(), place));
+            }
+        }
+    }
     for (who, table, file) in stock {
         let (act, _) = goal(&file);
         let Some((name, _)) = everyone.get(&who).filter(|p| !p.0.is_empty()) else { continue };
-        out.places.push(Place { how: How::Sold, who: name.clone(), act, area: String::new(), at: None, event: true, roams: false, script: stem(&file).to_string(), quest: String::new(), map: None });
+        out.places.push(Place { how: How::Sold, who: name.clone(), act, area: String::new(), at: None, event: true, roams: false, script: stem(&file).to_string(), quest: String::new(), map: None, lock: None });
         let place = out.places.len() as u32 - 1;
         // stands where the person does
         if let Some(home) = everyone.get(&who).map(|e| &out.places[e.1 as usize]).filter(|h| !h.roams && h.act == act) {
@@ -1058,7 +1142,7 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
             continue;
         }
         let (act, name) = goal(&file);
-        out.places.push(Place { how: How::Script, who: name, act, area: String::new(), at: None, event: true, roams: false, script: stem(&file).to_string(), quest: String::new(), map: None });
+        out.places.push(Place { how: How::Script, who: name, act, area: String::new(), at: None, event: true, roams: false, script: stem(&file).to_string(), quest: String::new(), map: None, lock: None });
         out.items.entry(id).or_default().push(Find { place: out.places.len() as u32 - 1, chance: Some(1.0), from_level: 0, amount: 1.0 });
     }
     // tables no one placed holds: quest rewards say so in their name
@@ -1069,7 +1153,7 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
         let act = t.split('_').next().and_then(|r| regions.get(r)).and_then(|a| a.iter().max_by_key(|x| (x.1, x.0))).map_or("", |a| a.0);
         let quest = t.contains("Reward");
         let name = text::words(&t.split_once('_').map_or(t.as_str(), |x| x.1).replace("Reward", "").replace("Quest", ""));
-        out.places.push(Place { how: if quest { How::Quest } else { How::Table }, who: name.trim().trim_end_matches(" For").to_string(), act, area: String::new(), at: None, event: false, roams: false, script: String::new(), quest: String::new(), map: None });
+        out.places.push(Place { how: if quest { How::Quest } else { How::Table }, who: name.trim().trim_end_matches(" For").to_string(), act, area: String::new(), at: None, event: false, roams: false, script: String::new(), quest: String::new(), map: None, lock: None });
         let place = out.places.len() as u32 - 1;
         out.by_table.insert(t.clone(), place);
         put(&mut out, &tables.drops(t, &mut memo, 0), place);
@@ -1084,7 +1168,7 @@ pub fn load(folder: &Path, c: &Common, rules: &Rules) -> Result<(Places, Rest), 
                 let n = any.unwrap_or_else(|| names.get(p.as_str()).map_or_else(|| text::words(p), |n| n.to_string()));
                 who.push(n);
             }
-            out.places.push(Place { how: How::Crafted, who: who.join(" + "), act: "", area: String::new(), at: None, event: false, roams: false, script: String::new(), quest: String::new(), map: None });
+            out.places.push(Place { how: How::Crafted, who: who.join(" + "), act: "", area: String::new(), at: None, event: false, roams: false, script: String::new(), quest: String::new(), map: None, lock: None });
             out.items.entry(result).or_default().push(Find { place: out.places.len() as u32 - 1, chance: Some(1.0), from_level: 0, amount: 1.0 });
         }
     }
@@ -1143,7 +1227,10 @@ impl Loot {
         match (n.id.as_str(), parent) {
             ("InventoryItem", _) | ("TreasureItem", "Treasures") => self.tables.extend(table()),
             ("TreasureItem", "TradeTreasures") => self.trade.extend(table()),
-            ("Item", "ItemList") => self.contents.extend(list(n.get("TemplateID"), ';')),
+            ("Item", "ItemList") => {
+                self.contents.extend(list(n.get("TemplateID"), ';'));
+                self.refs.extend(Some(n.get("UUID").to_string()).filter(|u| !u.is_empty()));
+            }
             _ => {}
         }
     }
@@ -1217,6 +1304,19 @@ mod map_tests {
             let (m, at) = (&p.maps[x.map.unwrap() as usize], x.at.unwrap());
             assert!((at.0 as f32 - m.sheet.mid[0]).abs() <= m.sheet.size[0] / 2.0 + 1.0, "{} is off {}", x.who, m.name);
         }
+        let boots = p.sure("MAG_Infernal_Metal_Boots").next().unwrap();
+        let lock = &p.locks[boots.lock.unwrap() as usize];
+        assert!(lock.keys.iter().any(|k| p.places[k.1 as usize].who.contains("Gortash")));
+        for x in crate::puzzles::PUZZLES {
+            let m = p.maps.iter().find(|m| m.name == x.map && m.act == x.act && m.sheet.holds(x.at.0 as f32, x.at.1 as f32));
+            assert!(m.is_some(), "{} isn't on {}", x.name, x.map);
+            for g in x.guards {
+                assert!(p.places.iter().any(|p| p.area == *g), "nothing is in {g}");
+            }
+        }
+        let hope = p.maps.iter().position(|m| m.name == "House of Hope").unwrap();
+        assert!(n[hope] > 700 && p.maps[hope].floors.len() == 2, "{} things in the House of Hope", n[hope]);
+        assert_eq!(p.maps.iter().filter(|m| m.name == "Cazador's Dungeon").count(), 1);
         let w = p.maps.iter().find(|m| m.waypoints.iter().any(|w| w.0.contains("Emerald Grove"))).unwrap();
         assert_eq!(w.sheet.image, "cd38741a8c98fdcca943ac9fa9bf6e64");
     }

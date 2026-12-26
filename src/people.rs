@@ -605,7 +605,7 @@ impl App {
             if !x.about.is_empty() {
                 flow.part(ui, |ui| {
                     ui.add_space(12.0);
-                    ui.label(&x.about);
+                    ui.label(crate::pages::lit(RichText::new(&x.about), self.sought(&x.about)));
                 });
             }
 

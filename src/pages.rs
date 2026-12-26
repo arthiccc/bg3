@@ -10,7 +10,8 @@ use crate::calc::{self, Edge};
 use crate::db::{Class, Creature, Db, Item, Level, Rarity, Rules, Spell};
 use crate::flow::Flow;
 use crate::minmax::{self, Damage, Split, Style};
-use crate::places::{Find, How, Place, Places, Seller};
+use crate::places::{Find, How, Lock, Place, Places, Seller};
+use crate::puzzles::{self, PUZZLES};
 use crate::quests::{self, ACTS, Outcome, Quests, region};
 use crate::{App, DIM, GOLD, GOOD, Kind, Sort, Tab, View, advice, essentials, fuzzy, home, search, text};
 
@@ -238,7 +239,7 @@ impl App {
                 .id(egui::Id::unique("filter"))
                 .hint_text(match self.f.tab {
                     Tab::Items => "Filter by name, effect, trader or area",
-                    Tab::Maps => "Filter maps and waypoints",
+                    Tab::Maps => "Filter maps, waypoints and places",
                     Tab::Quests => "Search titles and every line, typos are ok",
                     Tab::Spells | Tab::Feats => "Filter by name or effect",
                     _ => "Filter this list",
@@ -328,6 +329,7 @@ impl App {
                     ui.selectable_value(&mut self.open.view, View::Talks, "Conversations");
                     ui.selectable_value(&mut self.open.view, View::People, "People");
                     ui.selectable_value(&mut self.open.view, View::Missable, "Easy to miss");
+                    ui.selectable_value(&mut self.open.view, View::Puzzles, "Puzzles");
                 });
                 ui.horizontal(|ui| {
                     egui::ComboBox::from_id_salt("quest act").selected_text(if self.f.act.is_empty() { "Any act" } else { &self.f.act }).show_ui(ui, |ui| {
@@ -399,6 +401,14 @@ impl App {
                 for (n, m) in db.places.iter().flat_map(|p| p.maps.iter().enumerate()) {
                     x.add(n, &m.name);
                     m.waypoints.iter().for_each(|w| x.add(n, &w.0));
+                }
+                // the smaller places on them too: the Guildhall is on the sewers' map
+                let mut had = HashSet::new();
+                for (p, a) in db.places.iter().flat_map(|p| p.places.iter().map(move |a| (p, a))) {
+                    let Some(n) = a.map.map(|m| m as usize) else { continue };
+                    if !a.area.is_empty() && a.area != p.maps[n].name && !a.area.contains(", near ") && had.insert((n, a.area.as_str())) {
+                        x.add(n, &a.area);
+                    }
                 }
             }
             Tab::Builds => {
@@ -476,6 +486,7 @@ impl App {
                         v.sort_by_key(|x| (!z.people[x.1].companion, std::cmp::Reverse(z.people[x.1].lines)));
                         v
                     }
+                    View::Puzzles => PUZZLES.iter().enumerate().filter(|(_, p)| act(p.act)).filter_map(|(n, p)| Some((score(p.name, "", n)?, n))).collect(),
                     View::Missable => z.areas().iter().enumerate().filter(|(_, a)| act(a.0)).filter_map(|(n, a)| Some((score(&a.1, "", n)?, n))).collect(),
                 }
             }),
@@ -497,7 +508,7 @@ impl App {
             if let (Some(h), Some(x)) = (hits.get(n), &index) {
                 let hide = f.tab == Tab::Quests && f.view == View::Quests && !self.spoilers;
                 let _ = s;
-                self.notes.insert(*n, if hide { ("found in its journal entries".into(), String::new()) } else { (x.excerpt(h), x.line(h).to_string()) });
+                self.notes.insert(*n, (if hide { "found in its journal entries".into() } else { x.excerpt(h) }, x.line(h).to_string()));
             }
         }
         self.rows = v.into_iter().map(|x| x.1).collect();
@@ -625,6 +636,10 @@ impl App {
                                 sub = [p.folk.title.as_str(), &p.folk.race, &p.class].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
                                 (p.name.as_str(), "", if p.companion { "Companion".into() } else { act(p.act) }, if p.companion { GOLD } else { plain }, self.open.person.as_ref() == Some(&p.name))
                             }
+                            View::Puzzles => {
+                                sub = PUZZLES[n].area.into();
+                                (PUZZLES[n].name, "", act(PUZZLES[n].act), plain, self.open.puzzle == n)
+                            }
                             View::Missable => (if areas[n].1.is_empty() { "Elsewhere" } else { areas[n].1.as_str() }, "", act(areas[n].0), plain, self.open.area == n),
                         }
                     }
@@ -673,6 +688,9 @@ impl App {
         self.list_view = (done.state.clamped_offset().y, done.inner_rect.height());
         if let Some(n) = pick {
             self.seek = self.notes.get(&n).filter(|x| !x.1.is_empty()).map(|x| (x.1.clone(), false));
+            if let Some(q) = db.quests.as_ref().filter(|_| self.seek.is_none() && self.f.tab == Tab::Quests && self.f.view == View::Quests && self.filtered()) {
+                self.seek = Some((q.quests[n].title.clone(), false));
+            }
             match self.f.tab {
                 Tab::Items => self.open.item = Some(r.items[n].id.clone()),
                 Tab::Spells => self.open.spell = Some(r.spells[n].id.clone()),
@@ -685,6 +703,7 @@ impl App {
                     View::Talks => self.open.talk = n,
                     View::People => self.open.person = db.quests.as_ref().map(|q| q.people[n].name.clone()),
                     View::Missable => self.open.area = n,
+                    View::Puzzles => self.open.puzzle = n,
                 },
                 Tab::Essentials => self.open.essentials = n,
                 Tab::Builds => self.open.build = n,
@@ -710,6 +729,7 @@ impl App {
                 View::Talks => o.talk == n,
                 View::People => db.quests.as_ref().is_some_and(|q| o.person.as_ref() == Some(&q.people[n].name)),
                 View::Missable => o.area == n,
+                View::Puzzles => o.puzzle == n,
             },
             Tab::Compare | Tab::Home => false,
         }
@@ -902,6 +922,7 @@ impl App {
         // a quest to open once the list is drawn
         let open = std::cell::Cell::new(None);
         let show = std::cell::Cell::new(None);
+        let puzzle = std::cell::Cell::new(None);
         let lines = |ui: &mut Ui, v: &[Find]| {
             for f in v {
                 let place = &p.places[f.place as usize];
@@ -950,6 +971,18 @@ impl App {
                         ui.label(RichText::new(format!("from level {}", f.from_level)).color(DIM));
                     }
                 });
+                if let Some(l) = place.lock.map(|l| &p.locks[l as usize]) {
+                    locked(ui, p, l, &show);
+                }
+                if let Some(n) = puzzles::before(&place.area) {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_space(12.0);
+                        ui.label(RichText::new("Behind a puzzle:").color(DIM));
+                        if ui.link(PUZZLES[n].name).on_hover_text("See the answer").clicked() {
+                            puzzle.set(Some(n));
+                        }
+                    });
+                }
             }
         };
         const FEW: usize = 8;
@@ -976,6 +1009,9 @@ impl App {
         }
         if let Some((m, at)) = show.get() {
             self.visit(Tab::Maps, |o| (o.map, o.spot) = (m as usize, Some(at)));
+        }
+        if let Some(n) = puzzle.get() {
+            self.visit(Tab::Quests, |o| (o.view, o.puzzle) = (View::Puzzles, n));
         }
         if let Some(i) = open.get() {
             let id = db.quests.as_ref().map(|q| q.quests[i].id.clone());
@@ -1784,6 +1820,7 @@ impl App {
             View::Talks => self.talk_page(ui, db, q),
             View::People => self.person_page(ui, db, q),
             View::Missable => self.missable_page(ui, db, q),
+            View::Puzzles => self.puzzle_page(ui, db, q),
         }
     }
 
@@ -1802,15 +1839,20 @@ impl App {
         });
     }
 
-    /// "Name: what they say", with a button that plays it. `most` cuts long ones.
+    /// Is this the text that was searched for?
+    pub fn sought(&self, text: &str) -> bool {
+        !text.is_empty() && self.seek.as_ref().is_some_and(|s| s.0 == text)
+    }
+
     /// Brings the line that was searched for into view, once.
-    fn found_line(&mut self, r: &egui::Response) {
+    pub fn found_line(&mut self, r: &egui::Response) {
         if let Some(s) = self.seek.as_mut().filter(|s| !s.1) {
             r.scroll_to_me(Some(egui::Align::Center));
             s.1 = true;
         }
     }
 
+    /// "Name: what they say", with a button that plays it. `most` cuts long ones.
     fn said(&mut self, ui: &mut Ui, db: &Db, q: &Quests, s: &quests::Said, most: usize) {
         let playing = self.voice.as_ref().and_then(|v| v.now()).is_some_and(|n| n == s.line.0);
         ui.horizontal_wrapped(|ui| {
@@ -1990,7 +2032,11 @@ impl App {
                 ui.label(RichText::new("Best").strong().color(GOOD));
             }
             let color = if best { Color32::WHITE } else { Color32::from_gray(212) };
-            self.rich(ui, db, q, if s.text.is_empty() { &s.note } else { &s.text }, Some(at.0), |t| t.color(color));
+            let hit = self.sought(&s.text);
+            let label = self.rich(ui, db, q, if s.text.is_empty() { &s.note } else { &s.text }, Some(at.0), |t| lit(t.color(color), hit));
+            if let Some(l) = label.filter(|_| hit) {
+                self.found_line(&l);
+            }
             ui.add_space(8.0);
             if s.xp.is_some() {
                 ui.label(RichText::new(paid(s.xp)).size(12.5).color(GOLD));
@@ -2151,6 +2197,44 @@ impl App {
         Self::id_line(ui, &t.id);
     }
 
+    fn puzzle_page(&mut self, ui: &mut Ui, db: &Db, q: &Quests) {
+        let Some(x) = PUZZLES.get(self.open.puzzle) else { return };
+        self.title(ui, db, x.name, "", Color32::WHITE, &format!("{}, {}", x.area, x.act));
+        ui.set_max_width(ui.available_width().min(860.0));
+        ui.horizontal(|ui| {
+            let map = db.places.as_ref().and_then(|p| p.maps.iter().position(|m| m.name == x.map && m.act == x.act && m.sheet.holds(x.at.0 as f32, x.at.1 as f32)));
+            if let Some(m) = map
+                && ui.add(egui::Button::new("Show on map").min_size(vec2(110.0, 28.0))).clicked()
+            {
+                self.visit(Tab::Maps, |o| (o.map, o.spot) = (m, Some(x.at)));
+            }
+        });
+        heading(ui, "What it opens");
+        self.puzzle_line(ui, db, q, x.gives);
+        heading(ui, "Answer");
+        for (n, s) in x.steps.iter().enumerate() {
+            ui.horizontal_top(|ui| {
+                ui.label(RichText::new(format!("{}.", n + 1)).strong().color(GOLD));
+                ui.vertical(|ui| self.puzzle_line(ui, db, q, s));
+            });
+            ui.add_space(3.0);
+        }
+        if !x.note.is_empty() {
+            heading(ui, "Good to know");
+            self.puzzle_line(ui, db, q, x.note);
+        }
+    }
+
+    fn puzzle_line(&mut self, ui: &mut Ui, db: &Db, q: &Quests, text: &str) {
+        let hit = self.sought(text);
+        ui.horizontal_wrapped(|ui| {
+            let l = self.rich(ui, db, q, text, None, |t| lit(t.size(15.0), hit));
+            if let Some(l) = l.filter(|_| hit) {
+                self.found_line(&l);
+            }
+        });
+    }
+
     fn missable_page(&mut self, ui: &mut Ui, db: &Db, q: &Quests) {
         let areas = q.areas();
         let Some((act, area)) = areas.get(self.open.area) else { return };
@@ -2162,7 +2246,11 @@ impl App {
                 heading(ui, "On a timer");
                 for (_, quest, t, checked) in timers {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(format!("• {t}"));
+                        let hit = self.sought(t);
+                        let l = ui.label(lit(RichText::new(format!("• {t}")), hit));
+                        if hit {
+                            self.found_line(&l);
+                        }
                         if !checked {
                             ui.label(RichText::new(advice::WIKI).size(12.5).color(DIM));
                         }
@@ -2184,7 +2272,11 @@ impl App {
                 }
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(&e.text).strong());
+                    let hit = self.sought(&e.text);
+                    let l = ui.label(lit(RichText::new(&e.text).strong(), hit));
+                    if hit {
+                        self.found_line(&l);
+                    }
                     if e.xp.is_some() {
                         ui.label(RichText::new(paid(e.xp)).size(12.5).color(GOLD));
                     }
@@ -2201,6 +2293,11 @@ impl App {
         }
         flow.finish(ui);
     }
+}
+
+/// Marks a text when it's what was searched for.
+pub fn lit(t: RichText, hit: bool) -> RichText {
+    if hit { t.background_color(FOUND) } else { t }
 }
 
 pub fn minmax_name(b: &Build) -> String {
@@ -2227,6 +2324,40 @@ pub fn source(p: &Place) -> String {
         How::Script => format!("• Given by a quest script: {}", p.who),
         How::Table => format!("• In the loot table {}", p.who),
     }
+}
+
+/// What a lock needs: the dice, or a key and who has it.
+fn locked(ui: &mut Ui, p: &Places, l: &Lock, show: &std::cell::Cell<Option<(u16, (i32, i32))>>) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 5.0;
+        ui.add_space(12.0);
+        ui.label(RichText::new("Locked:").color(GOLD));
+        ui.label(match l.dc {
+            Some(dc) => format!("Sleight of Hand {dc}"),
+            None => "can't be picked".into(),
+        });
+        for (name, at) in l.keys.iter().take(4) {
+            let k = &p.places[*at as usize];
+            ui.label(RichText::new("or").color(DIM));
+            ui.label(RichText::new(name).strong());
+            let how = match k.how {
+                How::World => "lying in".to_string(),
+                How::Inside => format!("in {},", k.who),
+                _ => format!("on {},", k.who),
+            };
+            ui.label(how);
+            match k.map.zip(k.at) {
+                Some(x) => {
+                    if ui.link(RichText::new(spot(k)).color(DIM)).on_hover_text("Show on the map").clicked() {
+                        show.set(Some(x));
+                    }
+                }
+                None => {
+                    ui.label(RichText::new(spot(k)).color(DIM));
+                }
+            }
+        }
+    });
 }
 
 /// "Emerald Grove, Act 1 (X -410, Y 598)"

@@ -7,7 +7,7 @@ use crate::db::Db;
 use crate::flow::{Flow, fits};
 use crate::levelup::{EDGE, line};
 use crate::links::markers;
-use crate::pages::{SEVERAL, heading};
+use crate::pages::{SEVERAL, heading, lit};
 use crate::quests::{Quest, Quests, Step};
 use crate::{App, DIM, GOLD, GOOD, Tab, advice};
 
@@ -249,11 +249,21 @@ impl App {
         let mut who: Vec<usize> = q.people.iter().enumerate().filter(|(_, p)| p.quests.contains(&n)).map(|x| x.0).collect();
         who.sort_by_key(|x| (q.people[*x].companion, std::cmp::Reverse(q.people[*x].lines)));
         let spots = markers(db, id);
+        // where the searched text is. The endings only say so, opening them is up to you
+        let named = self.sought(&x.title);
+        let in_goals = along.iter().any(|i| self.sought(&x.steps[*i].text) || self.sought(&x.steps[*i].goal));
+        let in_ends = !in_goals && ends.iter().chain(&lost).any(|i| self.sought(&x.steps[*i].text));
+        if in_goals && self.seek.as_ref().is_some_and(|s| !s.1) {
+            self.quest_part.1 = Part::Journal;
+        }
 
         egui::Frame::new().fill(PAPER).stroke(Stroke::new(1.0, EDGE)).corner_radius(6.0).inner_margin(18.0).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new(&x.title).size(25.0).strong().color(Color32::from_rgb(244, 222, 180)));
+                let title = ui.label(lit(RichText::new(&x.title).size(25.0).strong().color(Color32::from_rgb(244, 222, 180)), named));
+                if named {
+                    self.found_line(&title);
+                }
                 let under = [if x.act.is_empty() { SEVERAL } else { x.act }, shown_name(&x.group)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
                 ui.label(RichText::new(under).color(DIM));
                 if let Some(p) = q.quest(&x.parent)
@@ -303,7 +313,7 @@ impl App {
             if !whole {
                 ui.horizontal_wrapped(|ui| {
                     for (p, name) in &parts {
-                        if ui.add(egui::Button::selectable(self.quest_part.1 == *p, RichText::new(name).size(15.0)).min_size(vec2(100.0, 28.0))).clicked() {
+                        if ui.add(egui::Button::selectable(self.quest_part.1 == *p, lit(RichText::new(name).size(15.0), in_ends && *p == Part::Endings)).min_size(vec2(100.0, 28.0))).clicked() {
                             self.quest_part.1 = *p;
                         }
                     }
@@ -316,7 +326,7 @@ impl App {
                 match p {
                     Part::Journal => self.objective_list(ui, &mut flow, db, q, n, &along, &spots),
                     Part::Best => flow.part(ui, |ui| {
-                        self.maybe(ui, whole, (id, "best"), "Best outcome", |app, ui| {
+                        self.maybe(ui, whole, false, (id, "best"), "Best outcome", |app, ui| {
                             let Some(a) = tip else { return };
                             for s in a.best.iter().filter_map(|b| x.steps.iter().find(|s| s.id == *b)) {
                                 ui.horizontal_wrapped(|ui| app.rich(ui, db, q, &s.text, Some(n), |t| t.size(15.0).strong().color(GOOD)));
@@ -337,7 +347,7 @@ impl App {
                         });
                     }),
                     Part::Endings => flow.part(ui, |ui| {
-                        self.maybe(ui, whole, (id, "ends"), name, |app, ui| {
+                        self.maybe(ui, whole, in_ends, (id, "ends"), name, |app, ui| {
                             for i in &ends {
                                 app.step(ui, db, q, (n, *i), best(&x.steps[*i]));
                                 ui.add_space(6.0);
@@ -380,15 +390,18 @@ impl App {
 
     /// Something that gives the story away. On a page with everything on it,
     /// it stays shut until it's clicked. Behind a tab, the tab was the click.
-    fn maybe(&mut self, ui: &mut Ui, shut: bool, id: impl std::hash::Hash + std::fmt::Debug, name: &str, body: impl FnOnce(&mut App, &mut Ui)) {
+    fn maybe(&mut self, ui: &mut Ui, shut: bool, hit: bool, id: impl std::hash::Hash + std::fmt::Debug, name: &str, body: impl FnOnce(&mut App, &mut Ui)) {
         if !shut {
             return body(self, ui);
         }
         ui.add_space(10.0);
-        let head = RichText::new(format!(" {name}")).size(15.0).strong().color(GOLD);
+        let head = lit(RichText::new(format!(" {name}")).size(15.0).strong().color(GOLD), hit);
         let open = egui::CollapsingHeader::new(head).id_salt(id).default_open(self.spoilers).icon(mark).show(ui, |ui| body(self, ui));
         if open.body_returned.is_none() {
-            ui.label(RichText::new("Spoilers. Click to look").small().color(DIM));
+            ui.label(RichText::new(if hit { "What you searched for is in here. Spoilers, click to look" } else { "Spoilers. Click to look" }).small().color(DIM));
+            if hit {
+                self.found_line(&open.header_response);
+            }
         }
     }
 
@@ -451,8 +464,12 @@ impl App {
                     ui.add_space(4.0);
                 }
                 let title = if goal.is_empty() { "The story goes on" } else { goal.trim_end_matches('.') };
-                let head = RichText::new(format!(" {title}")).size(15.0).color(if goal.is_empty() { DIM } else { Color32::from_gray(230) });
-                egui::CollapsingHeader::new(head).id_salt(("goal", &x.id, i, self.spoilers)).default_open(self.spoilers || (i == 0 && !goal.is_empty())).icon(mark).show(ui, |ui| {
+                let hit = self.sought(goal);
+                let inside = steps.iter().any(|s| self.sought(&x.steps[*s].text));
+                let head = lit(RichText::new(format!(" {title}")).size(15.0).color(if goal.is_empty() { DIM } else { Color32::from_gray(230) }), hit);
+                // opened once for what was searched, after that it can be shut again
+                let force = (inside && self.seek.as_ref().is_some_and(|s| !s.1)).then_some(true);
+                let shown = egui::CollapsingHeader::new(head).id_salt(("goal", &x.id, i, self.spoilers)).default_open(self.spoilers || (i == 0 && !goal.is_empty())).open(force).icon(mark).show(ui, |ui| {
                     // where this one is, when its words name one of the markers
                     let words: String = std::iter::once(goal.as_str()).chain(steps.iter().map(|s| x.steps[*s].text.as_str())).collect::<Vec<_>>().join(" ").to_lowercase();
                     let here: Vec<&Spot> = spots.iter().filter(|s| words.contains(s.0.to_lowercase().trim_start_matches("the "))).collect();
@@ -473,6 +490,9 @@ impl App {
                         self.step(ui, db, q, (n, *s), false);
                     }
                 });
+                if hit {
+                    self.found_line(&shown.header_response);
+                }
                 ui.add_space(2.0);
             });
         }

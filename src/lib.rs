@@ -19,6 +19,7 @@ mod pages;
 mod pak;
 mod people;
 mod places;
+mod puzzles;
 mod quests;
 mod search;
 mod stats;
@@ -79,6 +80,7 @@ enum View {
     Talks,
     Missable,
     People,
+    Puzzles,
 }
 
 impl Tab {
@@ -167,6 +169,7 @@ struct Open {
     /// where on the map to point at
     spot: Option<(i32, i32)>,
     area: usize,
+    puzzle: usize,
 }
 
 /// Where Back and Forward return to.
@@ -501,6 +504,7 @@ impl App {
             Tab::Quests => match id.split_once(':') {
                 Some(("person", n)) => (self.open.view, self.open.person) = (View::People, Some(n.into())),
                 Some(("talk", n)) => (self.open.view, self.open.talk) = (View::Talks, n.parse().unwrap_or(0)),
+                Some(("puzzle", n)) => (self.open.view, self.open.puzzle) = (View::Puzzles, n.parse().unwrap_or(0)),
                 Some((_, n)) => (self.open.view, self.open.area) = (View::Missable, n.parse().unwrap_or(0)),
                 None => self.open.quest = Some(id.into()),
             },

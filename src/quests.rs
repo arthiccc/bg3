@@ -190,7 +190,7 @@ pub struct Quests {
     pub scripts: HashMap<String, Vec<usize>>,
     pub warnings: Vec<String>,
     /// to search quests, conversations and areas by what's in them
-    pub index: [Arc<Index>; 4],
+    pub index: [Arc<Index>; 5],
     pub people: Vec<crate::people::Character>,
     pub names: crate::people::Names,
 }
@@ -200,7 +200,12 @@ impl Quests {
         (self.people, self.names) = crate::people::build(self, folk, c);
     }
     pub fn make_index(&mut self) {
-        let mut x = [Index::default(), Index::default(), Index::default(), Index::default()];
+        let mut x: [Index; 5] = Default::default();
+        for (n, p) in crate::puzzles::PUZZLES.iter().enumerate() {
+            for t in [p.name, p.area, p.gives, p.note].iter().chain(p.steps) {
+                x[4].add(n, t);
+            }
+        }
         for (n, p) in self.people.iter().enumerate() {
             for t in [&p.name, &p.folk.title, &p.folk.race, &p.class, &p.about, &p.folk.area] {
                 x[3].add(n, t);

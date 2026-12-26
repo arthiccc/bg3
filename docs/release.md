@@ -2,12 +2,12 @@ bg3 items, spells, enemies, quests, people, maps and builds. offline. reads ur o
 
 | | |
 |---|---|
-| **file** | [bg3.exe](https://github.com/arthiccc/bg3/releases/download/0.13.2/bg3.exe) |
+| **file** | [bg3.exe](https://github.com/arthiccc/bg3/releases/download/0.14.0/bg3.exe) |
 | **runs on** | windows 10 or 11, 64-bit (x64). no arm, 32-bit, mac or linux build |
 | **size** | @SIZE@ |
 | **type** | the app itself, not an installer or a zip |
 | **signed** | no, so windows will warn u (see below) |
-| **built by** | [github actions](https://github.com/arthiccc/bg3/actions/workflows/build.yml), from [this code](https://github.com/arthiccc/bg3/tree/0.13.2) |
+| **built by** | [github actions](https://github.com/arthiccc/bg3/actions/workflows/build.yml), from [this code](https://github.com/arthiccc/bg3/tree/0.14.0) |
 | **sha256** | `@SHA256@` |
 
 to check ur copy, run `Get-FileHash bg3.exe` in powershell. it should give the same sha256.
@@ -20,24 +20,19 @@ to check ur copy, run `Get-FileHash bg3.exe` in powershell. it should give the s
 
 **needs:** baldur's gate 3 on the same pc. if windows says `VCRUNTIME140.dll` is missing, install microsoft's [visual c++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). it never writes to the game folder.
 
-![a warning on a quest, and one that's marked as wiki only](https://raw.githubusercontent.com/arthiccc/bg3/main/docs/0.13.2.gif)
+![searching for boots, seeing who has the key, then a puzzle's answer and a quest line that lights up](https://raw.githubusercontent.com/arthiccc/bg3/main/docs/0.14.0.gif)
 
-## new in 0.13.2
+## new in 0.14.0
 
-**every "don't miss it" warning got checked against the game's own scripts.** 32 of 42 are in there. the other 10 come from [bg3.wiki](https://bg3.wiki) only, and the app says so next to them
+**locks and keys.** items in a locked chest now say how hard it is to pick, which key opens it, and who has that key. helldusk boots? gortash has it. the bank vault keys are in there too
 
-corrected:
-- **rugan and olly:** they're lost if the whole party leaves the risen road. going to camp counts
-- **waukeen's rest:** walking away from the inn is enough, not just resting or fast travel
-- **mirkon:** leaving the grove kills him too
-- **karlach:** she only leaves if u promised to deal w/ the paladins and didn't
-- **thulla:** the boat to grymforge counts as one of her three rests
-- **florrick in act 2:** she leaves once u've been in moonrise, not after a long rest
-- **halsin's portal:** go by the timer on screen, and don't run from the fight
-- **dolly thrice:** kar'niss is the danger, not act 3
-- **devella:** removed. she just moves to the basilisk gate
+**puzzles.** new part of the Quests tab w/ 16 puzzles and their answers, each w/ a spot on the map. items behind one link to it. the moon discs and the chess boards are solved from the game's own rules
 
-the act 2 and 3 warnings came in [0.13.1](https://github.com/arthiccc/bg3/releases/tag/0.13.1).
+**fixed:**
+- **search:** opening a quest from ctrl+f now lights up what u searched for, like conversations did. if it's in an ending it only tells u it's in there
+- **maps:** house of hope was missing. so was the zhentarim hideout's lower floor
+- **maps:** cazador's dungeon and the sorcerous vault have their real names now
+- **maps:** search finds smaller places on a map too, like the guildhall
 
 ## good to know
 

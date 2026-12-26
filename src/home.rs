@@ -11,6 +11,7 @@ use eframe::egui::{self, Color32, Key, Modifiers, RichText, Ui, vec2};
 use crate::builds::BUILDS;
 use crate::db::{Db, Rarity, Rules};
 use crate::fuzzy::Index;
+use crate::puzzles::PUZZLES;
 use crate::pages::{kind_of, rarity_color};
 use crate::places::Places;
 use crate::{App, DIM, GOLD, Kind, Tab, View, essentials, search};
@@ -78,6 +79,10 @@ pub fn describe(db: &Db, r: &Rules, key: &str) -> Option<Card> {
         "Missable" => {
             let (act, area) = id.split_once('/')?;
             card(if area.is_empty() { "Elsewhere" } else { area }, "", join("Easy to miss", act), PLAIN)
+        }
+        "Puzzles" => {
+            let p = PUZZLES.iter().find(|p| p.name == id)?;
+            card(p.name, "", join("Puzzle", p.act), PLAIN)
         }
         "Maps" => {
             let (act, name) = id.split_once('/')?;
@@ -164,6 +169,9 @@ pub fn find(db: &Db, r: &Rules, query: &str, texts: &[(Tab, View, Arc<Index>)], 
         for x in q.quests.iter().filter(|x| !x.title.is_empty() && !x.id.starts_with("HIDDEN") && !x.steps.is_empty()) {
             add(&x.title, 1, &|| format!("Quests/{}", x.id));
         }
+        for p in PUZZLES {
+            add(p.name, 2, &|| format!("Puzzles/{}", p.name));
+        }
         for p in &q.people {
             add(&p.name, 0, &|| format!("People/{}", p.name));
         }
@@ -195,7 +203,8 @@ pub fn find(db: &Db, r: &Rules, query: &str, texts: &[(Tab, View, Arc<Index>)], 
         // so one kind doesn't bury the others
         for (key, h) in fits.take(15) {
             let hide = *tab == Tab::Quests && *view == View::Quests && !spoilers;
-            let (note, line) = if hide { ("found in its journal entries".into(), String::new()) } else { (index.excerpt(&h), index.line(&h).to_string()) };
+            let note = if hide { "found in its journal entries".into() } else { index.excerpt(&h) };
+            let line = index.line(&h).to_string();
             v.push(((TEXT + h.cost, order as u8, 0), note.clone(), Hit { key, note, line }));
         }
     }
@@ -215,9 +224,11 @@ fn key_of(db: &Db, r: &Rules, tab: Tab, view: View, n: usize) -> Option<String> 
         (Tab::Items, _) => format!("Items/{}", r.items.get(n).filter(|i| !i.spare)?.id),
         (Tab::Spells, _) => format!("Spells/{}", r.spells.get(n).filter(|s| !s.classes.is_empty())?.id),
         (Tab::Feats, _) => format!("Feats/{}", db.feats.get(n)?.name),
+        (Tab::Maps, _) => db.places.as_ref()?.maps.get(n).map(|m| format!("Maps/{}/{}", m.act, m.name))?,
         (Tab::Quests, View::Quests) => format!("Quests/{}", db.quests.as_ref()?.quests.get(n).filter(|x| !x.title.is_empty() && !x.id.starts_with("HIDDEN") && !x.steps.is_empty())?.id),
         (Tab::Quests, View::Talks) => format!("Talks/{}", db.quests.as_ref()?.talks.get(n)?.id),
         (Tab::Quests, View::People) => format!("People/{}", db.quests.as_ref()?.people.get(n)?.name),
+        (Tab::Quests, View::Puzzles) => format!("Puzzles/{}", PUZZLES.get(n)?.name),
         (Tab::Quests, View::Missable) => db.quests.as_ref()?.areas().get(n).map(|a| format!("Missable/{}/{}", a.0, a.1))?,
         _ => return None,
     })
@@ -249,6 +260,7 @@ impl App {
                     View::Quests => format!("Quests/{}", o.quest.as_ref()?),
                     View::Talks => format!("Talks/{}", q.talks.get(o.talk)?.id),
                     View::People => format!("People/{}", o.person.as_ref()?),
+                    View::Puzzles => format!("Puzzles/{}", PUZZLES.get(o.puzzle)?.name),
                     View::Missable => q.areas().get(o.area).map(|a| format!("Missable/{}/{}", a.0, a.1))?,
                 }
             }
@@ -284,6 +296,10 @@ impl App {
             "Talks" => {
                 let Some(n) = db.quests.as_ref().and_then(|q| q.talks.iter().position(|t| t.id == id)) else { return };
                 self.visit(Tab::Quests, |o| (o.view, o.talk) = (View::Talks, n));
+            }
+            "Puzzles" => {
+                let Some(n) = PUZZLES.iter().position(|p| p.name == id) else { return };
+                self.visit(Tab::Quests, |o| (o.view, o.puzzle) = (View::Puzzles, n));
             }
             "Missable" => {
                 let Some(n) = db.quests.as_ref().and_then(|q| q.areas().iter().position(|a| format!("{}/{}", a.0, a.1) == id)) else { return };
@@ -344,7 +360,7 @@ impl App {
 
     fn texts(&mut self, db: &Db) -> Vec<(Tab, View, Arc<Index>)> {
         let r = db.rules(self.f.honour);
-        [(Tab::Quests, View::Quests), (Tab::Quests, View::People), (Tab::Quests, View::Missable), (Tab::Items, View::Quests), (Tab::Spells, View::Quests), (Tab::Feats, View::Quests), (Tab::Quests, View::Talks)]
+        [(Tab::Quests, View::Quests), (Tab::Quests, View::Puzzles), (Tab::Quests, View::People), (Tab::Quests, View::Missable), (Tab::Items, View::Quests), (Tab::Spells, View::Quests), (Tab::Feats, View::Quests), (Tab::Maps, View::Quests), (Tab::Quests, View::Talks)]
             .into_iter()
             .filter_map(|(t, v)| Some((t, v, self.index(db, r, t, v)?)))
             .collect()
@@ -418,7 +434,9 @@ impl App {
             self.hits_open = false;
             ui.memory_mut(|m| m.surrender_focus(id));
             self.go(db, &h.key);
-            self.seek = Some((h.line, false)).filter(|s| !s.0.is_empty());
+            // found by its name: then the name is what lights up
+            let title = || db.quests.as_ref().and_then(|q| Some(q.quests[q.quest(h.key.strip_prefix("Quests/")?)?].title.clone())).unwrap_or_default();
+            self.seek = Some((if h.line.is_empty() { title() } else { h.line }, false)).filter(|s| !s.0.is_empty());
         }
     }
 
@@ -596,8 +614,8 @@ mod tests {
             println!("{typed}: {} in {:?}", all.len(), t.elapsed());
             assert!(all.iter().take(5).any(|h| h.line.contains(line)), "{typed}: {:?}", all.iter().take(5).map(|h| &h.line).collect::<Vec<_>>());
         }
-        // endings stay hidden unless spoilers are on
+        // endings stay hidden unless spoilers are on. The line is only kept to light it up
         let hidden = find(&db, &db.normal, "barcus windmill", &texts, false);
-        assert!(hidden.iter().filter(|h| h.key.starts_with("Quests/")).all(|h| h.line.is_empty()));
+        assert!(hidden.iter().filter(|h| h.key.starts_with("Quests/")).all(|h| h.note == "found in its journal entries"));
     }
 }
