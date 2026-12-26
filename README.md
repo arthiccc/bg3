@@ -1,10 +1,9 @@
+<a href="https://github.com/arthiccc/bg3/releases/latest/download/bg3.exe"><img align="right" src="docs/download.png" width="310" alt="bg3.exe, for windows 10 or 11, 64-bit (x64), 18 MB"></a>
 <img src="assets/logo.svg" width="96" alt="">
 
 # bg3
 
-**get it:** [bg3.exe](https://github.com/arthiccc/bg3/releases/latest/download/bg3.exe), for windows 10 or 11, 64-bit (x64). about 18 MB, no installer. needs bg3 on the same pc.
-
-size, sha256 and what's new are on the [latest release](https://github.com/arthiccc/bg3/releases/latest). it's built by github actions from the code here.
+no installer, just the exe. needs bg3 on the same pc. sha256 and what's new are on the [latest release](https://github.com/arthiccc/bg3/releases/latest), and it's built by github actions from the code here.
 
 [![build](https://github.com/arthiccc/bg3/actions/workflows/build.yml/badge.svg)](https://github.com/arthiccc/bg3/actions/workflows/build.yml)
 
