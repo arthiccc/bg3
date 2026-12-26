@@ -160,7 +160,13 @@ impl App {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 for (k, x) in plans(b.who) {
-                    let name = if x.survivor() { "Staying alive" } else { x.who.split_once(", ").map_or("Damage", |w| w.1) };
+                    let name = if x.survivor() {
+                        "Staying alive"
+                    } else if x.balanced() {
+                        "Balanced"
+                    } else {
+                        x.who.split_once(", ").map_or("Damage", |w| w.1)
+                    };
                     let mut name = name.to_string();
                     name[..1].make_ascii_uppercase();
                     if ui.add(egui::Button::selectable(k == n, RichText::new(name).size(14.0)).min_size(vec2(96.0, 26.0))).on_hover_text(x.title).clicked() && k != n {
@@ -194,8 +200,8 @@ impl App {
                 return;
             }
         }
-        // what a survivor's page is about goes first
-        if b.survivor() && open(self, Part::Damage) {
+        // what these pages are about goes first
+        if (b.survivor() || b.balanced()) && open(self, Part::Damage) {
             self.tough_part(ui, &mut flow, db, b);
         }
         if open(self, Part::Play) {
@@ -239,8 +245,10 @@ impl App {
                 });
             }
         }
-        if open(self, Part::Damage) && !b.survivor() {
+        if open(self, Part::Damage) && !b.survivor() && !b.balanced() {
             self.tough_part(ui, &mut flow, db, b);
+        }
+        if open(self, Part::Damage) && !b.survivor() {
             if self.ranks.as_ref().is_none_or(|k| k.build != n || k.ac != self.attack.ac) {
                 self.ranks = Some(rank(db, db.places.as_ref(), n, self.attack.ac));
             }

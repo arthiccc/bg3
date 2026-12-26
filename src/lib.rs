@@ -239,6 +239,8 @@ struct App {
     slip_dc: i32,
     talk_dc: i32,
     ranks: Option<pages::Ranks>,
+    /// damage of a build against an AC, for the plans next to each other
+    fights: std::collections::HashMap<(usize, i32), Option<f64>>,
     /// the Builds tab: part of the page, character level, what's being explained
     plan: levelup::Plan,
     map: Option<mapview::MapView>,
@@ -340,6 +342,7 @@ impl App {
             slip_dc: 15,
             talk_dc: 20,
             ranks: None,
+            fights: Default::default(),
             plan: Default::default(),
             map: None,
             voice: None,
@@ -421,6 +424,7 @@ impl App {
                     db.add_places(p);
                     self.found = None;
                     self.ranks = None;
+                    self.fights.clear();
                     self.f.places = true;
                 }
                 Err(e) => {

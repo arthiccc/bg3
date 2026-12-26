@@ -38,7 +38,7 @@ pub fn rank(db: &Db, p: Option<&Places>, n: usize, ac: i32) -> Ranks {
     let end = b.split(12);
     let mut out = Ranks { build: n, ac, weapons: vec![], levels: vec![], splits: vec![], free: None, gear: vec![], place: 0, spells: vec![] };
     let Some(style) = b.style else {
-        let (class, sub, _) = b.steps[0];
+        let Some((class, sub, _)) = b.steps.iter().max_by_key(|s| s.2) else { return out };
         out.spells = minmax::spells(db, class, sub, 6).into_iter().take(10).map(|(s, slot, d)| (s.id.clone(), slot, d)).collect();
         return out;
     };
@@ -46,21 +46,21 @@ pub fn rank(db: &Db, p: Option<&Places>, n: usize, ac: i32) -> Ranks {
     for (act, level) in [(1, 5), (2, 8), (3, 12)] {
         let mut item = None;
         if let Some(p) = p.filter(|_| style != Style::Blast) {
-            let all = minmax::weapons(db, p, &end, style, b.who, b.score(), ac, act, &b.bonus(db, act));
+            let all = minmax::weapons(db, p, &end, style, b.who, b.score_at(12), ac, act, &b.bonus(db, act));
             item = all.first().map(|x| x.0);
             out.weapons.push(all.into_iter().take(6).map(|(i, d)| (i.id.clone(), d)).collect());
         }
         let fx = item.map_or(b.bonus(db, act), |i| b.bonus(db, act) + minmax::effects(db, i, style, b.who));
-        if let Some(d) = minmax::damage(&b.split(level), style, item, b.score(), ac, &fx) {
+        if let Some(d) = minmax::damage(&b.split(level), style, item, b.score_at(level), ac, &fx) {
             out.levels.push((level, item.map(|i| i.id.clone()).unwrap_or_default(), d));
         }
         best = item;
     }
     let own = best.map(|i| minmax::effects(db, i, style, b.who)).unwrap_or_default();
     let fx = b.bonus(db, 3) + own;
-    if let Some(p) = p {
+    if let Some(p) = p.filter(|_| !b.balanced()) {
         let on = b.wear(db, 3);
-        let all = minmax::gear(db, p, &end, style, b.who, best, b.score(), ac, 3, &own);
+        let all = minmax::gear(db, p, &end, style, b.who, best, b.score_at(12), ac, 3, &own);
         // a few for each spot, or it's a list of gloves
         let mut had: HashMap<&str, usize> = HashMap::new();
         let few = all.into_iter().filter(|(i, _)| {
@@ -70,8 +70,12 @@ pub fn rank(db: &Db, p: Option<&Places>, n: usize, ac: i32) -> Ranks {
         });
         out.gear = few.take(16).map(|(i, d)| (i.id.clone(), d, on.iter().any(|o| o.name == i.name))).collect();
     }
-    let all = minmax::splits(b.against, b.keep, style, best, b.score(), ac, &fx);
-    out.free = minmax::splits(b.against, ("Fighter", 0), style, best, b.score(), ac, &fx).into_iter().next().filter(|f| all.first().is_some_and(|a| f.1.fight() > a.1.fight() * 1.001));
+    // a balanced split isn't there to win that
+    if b.balanced() {
+        return out;
+    }
+    let all = minmax::splits(b.against, b.keep, style, best, b.score_at(12), ac, &fx);
+    out.free = minmax::splits(b.against, ("Fighter", 0), style, best, b.score_at(12), ac, &fx).into_iter().next().filter(|f| all.first().is_some_and(|a| f.1.fight() > a.1.fight() * 1.001));
     out.place = all.iter().position(|x| x.0 == end).unwrap_or(0);
     out.splits = all.into_iter().enumerate().filter(|(i, x)| *i < 5 || x.0 == end).map(|x| x.1).collect();
     out
@@ -1635,6 +1639,10 @@ impl App {
                 }
             });
         });
+        // the gear list has its weapons, and the page has to end somewhere
+        if b.balanced() {
+            return;
+        }
         if style != Style::Blast && db.places.is_none() {
             flow.part(ui, |ui| {
                 heading(ui, "Best weapons by act");

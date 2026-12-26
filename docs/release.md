@@ -2,12 +2,12 @@ bg3 items, spells, enemies, quests, people, maps and builds. offline. reads ur o
 
 | | |
 |---|---|
-| **file** | [bg3.exe](https://github.com/arthiccc/bg3/releases/download/0.16.0/bg3.exe) |
+| **file** | [bg3.exe](https://github.com/arthiccc/bg3/releases/download/0.17.0/bg3.exe) |
 | **runs on** | windows 10 or 11, 64-bit (x64). no arm, 32-bit, mac or linux build |
 | **size** | @SIZE@ |
 | **type** | the app itself, not an installer or a zip |
 | **signed** | no, so windows will warn u (see below) |
-| **built by** | [github actions](https://github.com/arthiccc/bg3/actions/workflows/build.yml), from [this code](https://github.com/arthiccc/bg3/tree/0.16.0) |
+| **built by** | [github actions](https://github.com/arthiccc/bg3/actions/workflows/build.yml), from [this code](https://github.com/arthiccc/bg3/tree/0.17.0) |
 | **sha256** | `@SHA256@` |
 
 to check ur copy, run `Get-FileHash bg3.exe` in powershell. it should give the same sha256.
@@ -20,21 +20,20 @@ to check ur copy, run `Get-FileHash bg3.exe` in powershell. it should give the s
 
 **needs:** baldur's gate 3 on the same pc. if windows says `VCRUNTIME140.dll` is missing, install microsoft's [visual c++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). it never writes to the game folder.
 
-![astarion's survivor plan next to his damage plan, then karlach, minthara and wyll](https://raw.githubusercontent.com/arthiccc/bg3/main/docs/0.16.0.gif)
+![lae'zel's three plans, then the balanced astarion, wyll and gale](https://raw.githubusercontent.com/arthiccc/bg3/main/docs/0.17.0.gif)
 
-## new in 0.16.0
+## new in 0.17.0
 
-**everyone has a second build, for not dying.** the floor kills more people than the goblins do. so 10 new plans for hp, movement, staying on ur feet and passing checks. switch w/ the "staying alive" button on a companion's page
+**a third build for everyone: balanced.** the damage plans have holes. this one starts from what's wrong w/ each character's damage plan and fixes that, and keeps most of the damage
 
-- **staying alive table:** hp, movement, chance to slip, crits, and persuasion and deception odds, next to the damage plan. set the DC urself
-- **not slipping:** helldusk boots can't be knocked prone at all, and the night walkers ignore grease and ice. danger sense, minthara's aura and ketheric's shield help the rest
-- **talking:** astarion is the face now. at rogue 11 his worst roll is a 10, so w/ his gear a DC 20 persuasion or deception check always passes. wyll and minthara are next
-- **fewer natural 1s:** advantage takes them from 1 in 20 to 1 in 400. the plans say who gets it and how
-- **sharing:** items say who else wants them, cuz there's usually one of each
+- **what's wrong, and the fix:** the list is on top of every balanced page. bad saves from the risky ring, 9 m of movement, only two feats, nobody to pick locks before level 6, and so on
+- **what it costs:** between 14% and 35% of the damage over three turns. astarion loses the least, minsc the most
+- **what it gives:** more movement for everyone, and more hp for everyone but wyll. he keeps the same hp and gets better at talking
+- **all three next to each other:** damage, hp, movement, slipping, crits and dialogue odds in one table
 
-halfling luck rerolls 1s but no companion is a halfling, so that's only for ur own character. survivor gear is picked by hand from the item rules, the table does the maths
+shadowheart, gale, halsin and jaheira have no damage number, cuz the calculator only does attacks
 
-the damage builds got redone in [0.15.0](https://github.com/arthiccc/bg3/releases/tag/0.15.0).
+the staying alive builds came in [0.16.0](https://github.com/arthiccc/bg3/releases/tag/0.16.0).
 
 ## good to know
 

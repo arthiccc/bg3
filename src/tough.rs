@@ -3,10 +3,11 @@
 
 use eframe::egui::{self, RichText, Ui};
 
-use crate::builds::{Build, item, plans};
+use crate::builds::{Build, CONS, item, plans};
 use crate::db::Db;
 use crate::flow::Flow;
 use crate::levelup::scores;
+use crate::minmax::Style;
 use crate::pages::heading;
 use crate::{App, DIM, GOOD};
 
@@ -103,7 +104,7 @@ pub fn tough(db: &Db, b: &Build) -> Tough {
 
     // wood elves are born with a head start
     let mut speed = if b.who.starts_with("Halsin") { 10.5 } else { 9.0 };
-    speed += 3.0 * [feat("Mobile"), level("Barbarian") >= 5 && !heavy, has("Boots of Persistence")].iter().filter(|x| **x).count() as f64;
+    speed += 3.0 * [feat("Mobile"), level("Barbarian") >= 5 && !heavy, has("Boots of Persistence"), b.gear.iter().flat_map(|g| g.1).any(|g| g.0 == "Nyrulna")].iter().filter(|x| **x).count() as f64;
     speed += boosts().filter(|x| x.ends_with(" m movement speed")).map(number).sum::<i32>() as f64;
 
     let mut save = m[1] + boosts().filter(|x| x.ends_with(" to saving throws") || x.ends_with(" to saving throws (Dexterity)")).map(number).sum::<i32>();
@@ -143,7 +144,7 @@ pub fn tough(db: &Db, b: &Build) -> Tough {
         rough: has("Ring of Free Action") || has("Boots of Persistence") || has("Helldusk Boots") || level("Ranger") >= 8 || sub("Circle of the Land") >= 6 || sub("Wildheart") >= 8,
         no_crits: boosts().any(|x| x.starts_with("Attackers can't land critical hits")),
         // Reckless Attack is for melee
-        sure: has("Risky Ring") || level("Barbarian") >= 2 && !b.gear.iter().flat_map(|g| g.1).any(|g| g.0 == "Gontr Mael"),
+        sure: has("Risky Ring") || level("Barbarian") >= 2 && b.style != Some(Style::Throw) && !b.gear.iter().flat_map(|g| g.1).any(|g| g.0 == "Gontr Mael"),
         talk: [skill(0, "Persuasion") + hat, skill(1, "Deception")],
         talk_edge: boosts().any(|x| x == "Advantage on Persuasion checks"),
         floor: if level("Rogue") >= 11 { 10 } else { 0 },
@@ -153,10 +154,36 @@ pub fn tough(db: &Db, b: &Build) -> Tough {
 impl App {
     /// This plan and the character's others, side by side.
     pub fn tough_part(&mut self, ui: &mut Ui, flow: &mut Flow, db: &Db, b: &Build) {
-        // the archer and the crossbow thief would only make it wider
-        let mut all: Vec<(&str, Tough)> = plans(b.who).filter(|(n, x)| x.survivor() || x.who == b.who || (b.survivor() && plans(b.who).next().is_some_and(|f| f.0 == *n))).map(|(_, x)| (if x.survivor() { "Survivor" } else { "Damage" }, tough(db, x))).collect();
-        all.sort_by_key(|x| (x.0 == "Survivor") != b.survivor());
+        // Astarion has two damage plans. The other one would only make it wider
+        let first = plans(b.who).next().map_or(0, |x| x.0);
+        let kind = |x: &Build| {
+            if x.survivor() {
+                "Survivor"
+            } else if x.balanced() {
+                "Balanced"
+            } else {
+                "Damage"
+            }
+        };
+        let own = |x: &Build| if kind(b) == "Damage" { x.who == b.who } else { false };
+        let shown: Vec<(usize, &Build)> = plans(b.who).filter(|(n, x)| kind(x) != "Damage" || own(x) || (kind(b) != "Damage" && *n == first)).collect();
+        let ac = self.attack.ac;
+        let mut fights = vec![];
+        for (n, x) in &shown {
+            let Some(p) = &db.places else { break };
+            fights.push(*self.fights.entry((*n, ac)).or_insert_with(|| x.fight(db, p, ac)));
+        }
+        let all: Vec<(&str, bool, Tough)> = shown.iter().map(|(_, x)| (kind(x), x.who == b.who, tough(db, x))).collect();
         flow.part(ui, |ui| {
+            if let Some((_, cons)) = CONS.iter().find(|c| b.balanced() && b.who.starts_with(c.0)) {
+                heading(ui, "What's wrong with the damage plan");
+                for (bad, fix) in *cons {
+                    ui.label(*bad);
+                    ui.label(RichText::new(*fix).color(GOOD));
+                    ui.add_space(4.0);
+                }
+                ui.add_space(8.0);
+            }
             heading(ui, "Staying alive, and talking");
             ui.label(RichText::new("At level 12 with the act 3 gear on. Nothing cast, nothing drunk").small().color(DIM));
             ui.horizontal(|ui| {
@@ -168,22 +195,22 @@ impl App {
             });
             let (floor, talk) = (self.slip_dc, self.talk_dc);
             let mut rows: Vec<(&str, &str, Vec<String>)> = vec![];
-            let mut row = |name, hint, f: &dyn Fn(&Tough) -> String| rows.push((name, hint, all.iter().map(|x| f(&x.1)).collect()));
+            let mut row = |name, hint, f: &dyn Fn(&Tough) -> String| rows.push((name, hint, all.iter().map(|x| f(&x.2)).collect()));
             let percent = |x: f64| format!("{:.0}%", x * 100.0);
             let yes = |x: bool| if x { "Yes" } else { "No" }.to_string();
             row("HP", "Class, Constitution and feats", &|t| t.hp.to_string());
-            if all.iter().any(|x| x.1.bare > 0) {
+            if all.iter().any(|x| x.2.bare > 0) {
                 row("HP without the amulet", "There's one Amulet of Greater Health, so this is what they have if someone else wears it", &|t| if t.bare > 0 { t.bare } else { t.hp }.to_string());
             }
             row("Movement", "A turn, without Longstrider or Dash", &|t| format!("{} m", t.speed));
-            row("Rough ground slows them", "Mud, webs, ice, vines", &|t| yes(!t.rough));
-            row("Dexterity saves", "What decides whether they slip, and most explosions. Best of 2 is advantage, worst of 2 is what the Risky Ring costs", &|t| {
+            row("Slowed by terrain", "Mud, webs, ice, vines", &|t| yes(!t.rough));
+            row("Dexterity saves", "What decides whether they slip, and most explosions. adv is advantage, best of two rolls. dis is the worst of two, which is what the Risky Ring costs", &|t| {
                 let more = match t.edge {
-                    1.. => ", best of 2",
+                    1.. => " adv",
                     0 => "",
-                    _ => ", worst of 2",
+                    _ => " dis",
                 };
-                format!("{:+}{}{more}", t.save, if t.d4 { " +1d4" } else { "" })
+                format!("{:+}{}{more}", t.save, if t.d4 { "+1d4" } else { "" })
             });
             row("Chance to slip", "Each time the floor asks for a save", &|t| {
                 let ice = if t.never_ice && !t.never_slips { ", not on ice" } else { "" };
@@ -192,15 +219,18 @@ impl App {
             row("Can be critically hit", "", &|t| yes(!t.no_crits));
             row("Attacks that roll a 1", "A 1 always misses. With advantage both dice have to come up 1, here from Reckless Attack or the Risky Ring. Hiding or attacking someone prone does the same", &|t| if t.sure { "0.25%" } else { "5%" }.into());
             for (n, name) in ["Persuasion", "Deception"].into_iter().enumerate() {
-                row(name, "If they take the skill when their class offers it", &|t| {
+                row(name, "Bonus, and the chance to pass that DC. If they take the skill when their class offers it", &|t| {
                     let edge = t.talk_edge;
-                    format!("{:+}, {} pass", t.talk[n], percent(pass(t.talk[n], talk, edge, t.floor)))
+                    format!("{:+}, {}", t.talk[n], percent(pass(t.talk[n], talk, edge, t.floor)))
                 });
             }
-            egui::Grid::new("tough").num_columns(1 + all.len()).striped(true).spacing([12.0, 5.0]).show(ui, |ui| {
+            if fights.iter().flatten().count() > 1 {
+                rows.insert(0, ("Damage in 3 turns", "Against the enemy AC set under the damage numbers. Survivors aren't worked out, they aren't there for it", fights.iter().map(|f| f.map_or("n/a".into(), |f| format!("{f:.0}"))).collect()));
+            }
+            egui::Grid::new("tough").num_columns(1 + all.len()).striped(true).spacing([10.0, 5.0]).show(ui, |ui| {
                 ui.label("");
-                for (n, (name, _)) in all.iter().enumerate() {
-                    ui.label(RichText::new(if n == 0 { "This plan" } else { name }).color(DIM));
+                for (name, mine, _) in &all {
+                    ui.label(if *mine { RichText::new(*name).strong().color(GOOD) } else { RichText::new(*name).color(DIM) });
                 }
                 ui.end_row();
                 for (name, hint, cells) in &rows {
@@ -208,8 +238,8 @@ impl App {
                     if !hint.is_empty() {
                         label.on_hover_text(*hint);
                     }
-                    for (n, c) in cells.iter().enumerate() {
-                        ui.label(if n == 0 { RichText::new(c).strong().color(GOOD) } else { RichText::new(c) });
+                    for (c, x) in cells.iter().zip(&all) {
+                        ui.label(if x.1 { RichText::new(c).strong().color(GOOD) } else { RichText::new(c) });
                     }
                     ui.end_row();
                 }
@@ -265,6 +295,29 @@ mod tests {
                     wrong.push(format!("{}: {what}", b.who));
                 }
             }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// Less damage than the damage plan, but not by much, and nothing else worse.
+    #[test]
+    fn balanced_is_balanced() {
+        let Ok(path) = std::env::var("BG3_PATH") else { return };
+        let path = std::path::Path::new(&path);
+        let db = Db::load(path).unwrap();
+        let p = crate::places::load(path, &db.common, &db.normal).unwrap().0;
+        let mut wrong = vec![];
+        for b in BUILDS.iter().filter(|b| b.balanced()) {
+            let (_, usual) = plans(b.who).next().unwrap();
+            let (new, old) = (tough(&db, b), tough(&db, usual));
+            let life = |t: &Tough| if t.bare > 0 { t.bare } else { t.hp };
+            println!("{}: hp {}/{} was {}/{}, {} m was {}, slip {:.2} was {:.2}, talk {:?} was {:?}", b.who, new.hp, life(&new), old.hp, life(&old), new.speed, old.speed, slip(&new, 15), slip(&old, 15), new.talk, old.talk);
+            let mut check = vec![("HP", life(&new) >= life(&old)), ("movement", new.speed > old.speed), ("slipping", slip(&new, 15) <= slip(&old, 15).max(0.35))];
+            if let (Some(a), Some(z)) = (b.fight(&db, &p, 15), usual.fight(&db, &p, 15)) {
+                println!("  damage {a:.0} was {z:.0}, {:.0}%", a / z * 100.0);
+                check.push(("damage", (0.65..1.0).contains(&(a / z))));
+            }
+            wrong.extend(check.iter().filter(|c| !c.1).map(|c| format!("{}: {}", b.who, c.0)));
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
