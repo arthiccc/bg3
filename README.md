@@ -2,9 +2,9 @@
 
 # bg3
 
-[![download for windows](https://img.shields.io/badge/%E2%AC%87%20download%20for%20windows-ff9f2e?style=for-the-badge)](https://github.com/arthiccc/bg3/releases/latest/download/bg3.exe)
+<a href="https://github.com/arthiccc/bg3/releases/latest/download/bg3.exe"><img src="docs/download.png" width="342" alt="download for windows"></a>
 
-one exe, no install. needs bg3 on the same pc.
+needs bg3 on the same pc. [what's new](https://github.com/arthiccc/bg3/releases/latest)
 
 [![build](https://github.com/arthiccc/bg3/actions/workflows/build.yml/badge.svg)](https://github.com/arthiccc/bg3/actions/workflows/build.yml)
 
