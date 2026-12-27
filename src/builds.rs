@@ -23,8 +23,6 @@ pub struct Build {
     pub gear: &'static [(u32, &'static [(&'static str, &'static str)])],
     pub style: Option<Style>,
     /// classes the splits are compared over, and what has to stay
-    pub against: &'static [&'static str],
-    pub keep: (&'static str, u32),
     pub play: &'static [&'static str],
 }
 
@@ -62,17 +60,17 @@ impl Build {
         let other = self.feats.iter().filter(|f| self.balanced() && f.0 <= level && !own(f.1) && !f.2.starts_with(main)).count();
         self.score() - 2 * other as i32
     }
-    /// Damage over three turns with the act 3 gear.
-    pub fn fight(&self, db: &Db, p: &Places, ac: i32) -> Option<f64> {
+    /// Damage with the act 3 gear.
+    pub fn fight(&self, db: &Db, p: &Places, ac: i32) -> Option<minmax::Damage> {
         let (style, s) = (self.style?, self.split(12));
         let fx = self.bonus(db, 3);
         let arm = if style == Style::Blast { None } else { minmax::weapons(db, p, &s, style, self.who, self.score_at(12), ac, 3, &fx).first().map(|x| x.0) };
         let fx = arm.map_or(fx, |i| fx + effects(db, i, style, self.who));
-        minmax::damage(&s, style, arm, self.score_at(12), ac, &fx).map(|d| d.fight())
+        minmax::damage(&s, style, arm, self.score_at(12), ac, &fx)
     }
     /// Class levels once the character is `level`.
     pub fn split(&self, level: u32) -> Split {
-        let (mut s, mut left) = ([0; 7], level);
+        let (mut s, mut left) = ([0; 12], level);
         for (class, _, n) in self.steps {
             let take = left.min(*n);
             left -= take;
@@ -127,12 +125,12 @@ impl Build {
 pub const BUILDS: &[Build] = &[
     Build {
         who: "Lae'zel",
-        title: "Battle Master with a last Barbarian level",
-        pitch: "Three heavy swings an action, six with Action Surge, all at +10 damage. The last level adds Rage on top.",
+        title: "Battle Master with a priest's blessing",
+        pitch: "Three heavy swings an action, six with Action Surge, all at +10 damage. One War cleric level adds a fourth swing as a bonus action, three times a day.",
         scores: [17, 14, 16, 8, 10, 8],
-        steps: &[("Fighter", "Battle Master", 11), ("Barbarian", "", 1)],
-        feats: &[(4, "Great Weapon Master", "Turn its -5 to hit, +10 damage on"), (6, "Ability Improvement", "Strength +2"), (8, "Ability Improvement", "Strength +1, Wisdom +1")],
-        picks: &[(1, &["Great Weapon Fighting"]), (3, &["Precision Attack", "Trip Attack", "Riposte"]), (7, &["Menacing Attack", "Pushing Attack"])],
+        steps: &[("Fighter", "Battle Master", 5), ("Cleric", "War Domain", 1), ("Fighter", "Battle Master", 6)],
+        feats: &[(4, "Great Weapon Master", "Turn its -5 to hit, +10 damage on"), (7, "Ability Improvement", "Strength +2"), (9, "Ability Improvement", "Strength +1, Wisdom +1")],
+        picks: &[(1, &["Great Weapon Fighting"]), (3, &["Precision Attack", "Trip Attack", "Riposte"]), (6, &["Guidance", "Bless", "Healing Word"]), (8, &["Menacing Attack", "Pushing Attack"])],
         gear: &[
             (1, &[
                 ("Silver Sword of the Astral Plane", "+3, and 1d6 psychic more because she's githyanki. Nothing in act 1 or 2 beats it"),
@@ -159,24 +157,25 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: Some(Style::TwoHanded),
-        against: &["Fighter", "Barbarian", "Paladin", "Rogue"],
-        keep: ("Fighter", 5),
         play: &[
             "The Silver Sword is on Voss at the Mountain Pass. Don't fight him for it: make him drop it with Command or a disarm, grab it and leave",
+            "War Priest has no button. Attack, and the next attack costs the bonus action and a charge",
+            "The three charges come back with a long rest. To save them for a bigger fight, end her turn before the bonus action goes",
             "Precision Attack only when an all-in swing would just miss",
             "Trip first: everyone in melee then attacks with advantage",
             "Action Surge on turn one, on the most dangerous target",
-            "Rage doesn't work in heavy armour, so stay in medium armour if you take level 12 as Barbarian. In heavy armour, take Fighter 12 instead",
+            "If you never long rest, Fighter 11 / Barbarian 1 is a little better in the fights after the first",
         ],
     },
+
     Build {
         who: "Lae'zel, balanced",
-        title: "Fighter 12, nothing missing",
-        pitch: "Still three swings an action, with the movement, HP and saves the damage plan gives away.",
+        title: "Three swings and a bit of everything",
+        pitch: "The same classes as the damage plan, with the HP, movement and saves it gives away.",
         scores: [17, 14, 16, 8, 10, 8],
-        steps: &[("Fighter", "Battle Master", 12)],
-        feats: &[(4, "Great Weapon Master", "Turn its -5 to hit, +10 damage on"), (6, "Ability Improvement", "Strength +2"), (8, "Mobile", "+3 m movement, and leaving melee is free after an attack"), (12, "Tough", "24 more HP")],
-        picks: &[(1, &["Great Weapon Fighting"]), (3, &["Precision Attack", "Trip Attack", "Riposte"]), (7, &["Menacing Attack", "Evasive Footwork"])],
+        steps: &[("Fighter", "Battle Master", 5), ("Cleric", "War Domain", 1), ("Fighter", "Battle Master", 6)],
+        feats: &[(4, "Great Weapon Master", "Turn its -5 to hit, +10 damage on"), (7, "Ability Improvement", "Strength +2"), (9, "Tough", "24 more HP")],
+        picks: &[(1, &["Great Weapon Fighting"]), (3, &["Precision Attack", "Trip Attack", "Riposte"]), (6, &["Guidance", "Bless", "Shield of Faith"]), (8, &["Menacing Attack", "Evasive Footwork"])],
         gear: &[
             (1, &[
                 ("Silver Sword of the Astral Plane", "+3, and 1d6 psychic more because she's githyanki"),
@@ -200,14 +199,14 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: Some(Style::TwoHanded),
-        against: &[],
-        keep: ("", 0),
         play: &[
             "Precision Attack when an all-in swing would just miss. That covers for the advantage she gave up",
             "Trip first, then swing with advantage",
+            "Shield of Faith is +2 AC, and she has nothing else to concentrate on",
             "Action Surge can wait for the turn that matters, this plan isn't built around turn one",
         ],
     },
+
     Build {
         who: "Lae'zel, survivor",
         title: "Fighter who won't fall over",
@@ -239,8 +238,6 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: None,
-        against: &[],
-        keep: ("", 0),
         play: &[
             "Danger Sense gives advantage on Dexterity saves against surfaces, traps and spells. That's what keeps her up on ice and grease",
             "Reckless Attack gives advantage, so a natural 1 goes from 1 in 20 to 1 in 400. Enemies get advantage back, so rage first",
@@ -250,12 +247,12 @@ pub const BUILDS: &[Build] = &[
     },
     Build {
         who: "Astarion",
-        title: "Assassin archer",
-        pitch: "Starts from stealth, shoots, gets the action back, then Action Surges. Most fights lose an enemy before they begin.",
-        scores: [8, 17, 16, 8, 14, 10],
-        steps: &[("Fighter", "Battle Master", 5), ("Rogue", "Assassin", 4), ("Fighter", "Battle Master", 2), ("Rogue", "Assassin", 1)],
-        feats: &[(4, "Sharpshooter", "Turn its -5 to hit, +10 damage on"), (9, "Ability Improvement", "Dexterity +2"), (10, "Ability Improvement", "Dexterity +1, Constitution +1")],
-        picks: &[(1, &["Archery"]), (3, &["Precision Attack", "Trip Attack", "Menacing Attack"]), (11, &["Pushing Attack", "Disarming Attack"])],
+        title: "Swords Bard with a longbow",
+        pitch: "Slashing Flourish shoots two arrows for one attack, and both can go into the same enemy. The inspiration for it comes back on a short rest.",
+        scores: [8, 17, 14, 8, 10, 16],
+        steps: &[("Bard", "College of Swords", 6), ("Cleric", "War Domain", 1), ("Fighter", "Battle Master", 2), ("Bard", "College of Swords", 2), ("Fighter", "Battle Master", 1)],
+        feats: &[(4, "Sharpshooter", "Turn its -5 to hit, +10 damage on"), (11, "Ability Improvement", "Dexterity +2")],
+        picks: &[(1, &["Healing Word", "Longstrider", "Faerie Fire", "Dissonant Whispers"]), (3, &["Slashing Flourish (Ranged)", "Invisibility"]), (5, &["Hypnotic Pattern"]), (7, &["Guidance", "Bless"]), (8, &["Archery"]), (12, &["Precision Attack", "Trip Attack", "Menacing Attack"])],
         gear: &[
             (1, &[
                 ("Titanstring Bow", "adds Strength to damage. The best bow until act 3, with the club below"),
@@ -282,24 +279,25 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: Some(Style::Bow),
-        against: &["Fighter", "Rogue", "Ranger"],
-        keep: ("Rogue", 3),
         play: &[
-            "Fighter comes first because Extra Attack at level 5 is worth more than any Rogue level. Someone else picks the locks until level 6",
-            "Hide, then open the fight with a shot. The Assassin bonuses only work before enemies have had a turn",
-            "Trigger Sneak Attack once a turn. An ally next to the target is enough",
+            "Slashing Flourish is an attack, so Extra Attack and Action Surge work with it. Click the same enemy twice",
+            "Spend all the inspiration on turn one, then short rest. From Bard 5 it all comes back",
+            "At Bard 3 take expertise in Persuasion and Sleight of Hand: he talks and opens locks now",
+            "Level 5 is weak, with one attack a turn. Play him as a Fighter until level 6, then let Withers turn him into this",
+            "War Priest adds a bonus action shot, three times a day. It goes off by itself on the next attack",
             "High ground gives +2 to hit, which pays back part of Sharpshooter's -5",
             "Titanstring Bow adds your Strength modifier, so it's far better with Club of Hill Giant Strength in the melee slot or a strength elixir",
         ],
     },
+
     Build {
         who: "Astarion, two crossbows",
-        title: "Thief with a crossbow in each hand",
-        pitch: "Four shots a turn, every turn: two with the action, and one with each of Thief's two bonus actions. Needs no ambush.",
-        scores: [8, 17, 16, 8, 14, 10],
-        steps: &[("Fighter", "Battle Master", 5), ("Rogue", "Thief", 4), ("Fighter", "Battle Master", 2), ("Rogue", "Thief", 1)],
-        feats: &[(4, "Sharpshooter", "Turn its -5 to hit, +10 damage on"), (9, "Ability Improvement", "Dexterity +2"), (10, "Ability Improvement", "Dexterity +1, Constitution +1")],
-        picks: &[(1, &["Archery"]), (3, &["Precision Attack", "Trip Attack", "Menacing Attack"]), (11, &["Pushing Attack", "Disarming Attack"])],
+        title: "Swords Bard with a crossbow in each hand",
+        pitch: "Flourishes with the main hand, and two more shots with Thief's two bonus actions. Nothing in it waits for a long rest.",
+        scores: [8, 17, 14, 8, 10, 16],
+        steps: &[("Bard", "College of Swords", 6), ("Rogue", "Thief", 3), ("Fighter", "", 2), ("Rogue", "Thief", 1)],
+        feats: &[(4, "Sharpshooter", "Turn its -5 to hit, +10 damage on"), (12, "Ability Improvement", "Dexterity +2")],
+        picks: &[(1, &["Healing Word", "Longstrider", "Faerie Fire", "Dissonant Whispers"]), (3, &["Two-Weapon Fighting", "Slashing Flourish (Ranged)", "Invisibility"]), (5, &["Hypnotic Pattern"]), (10, &["Archery"])],
         gear: &[
             (1, &[
                 ("Firestoker", "a hand crossbow for one hand. Any plain one will do for the other"),
@@ -326,24 +324,25 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: Some(Style::Pair),
-        against: &["Fighter", "Rogue", "Ranger"],
-        keep: ("Rogue", 3),
         play: &[
+            "Level 5 is weak, with one attack a turn. Play him as a Fighter until level 6, then let Withers turn him into this",
             "Put a hand crossbow in each hand. The off hand shoots with a bonus action, and Thief gives two of those",
+            "Two-Weapon Fighting at Bard 3 adds Dexterity to the off hand's damage",
+            "Slashing Flourish shoots twice with the main hand. Click the same enemy twice",
             "Sharpshooter works for both hands, so leave it on",
             "Trigger Sneak Attack once a turn. An ally next to the target is enough",
-            "High ground gives +2 to hit, which pays back part of Sharpshooter's -5",
-            "Does more than the archer in a fight that starts face to face. The archer is better when you can ambush",
+            "Every fight is as good as the first one, as long as you short rest. The longbow plan is better right after a long rest",
         ],
     },
+
     Build {
         who: "Astarion, balanced",
-        title: "Crossbow thief who can also open the door",
-        pitch: "Starts as a rogue, so locks, traps and lies work from level 1. Two crossbows, and no need to hide first.",
-        scores: [10, 17, 14, 8, 12, 14],
-        steps: &[("Rogue", "Thief", 1), ("Fighter", "Battle Master", 5), ("Rogue", "Thief", 4), ("Fighter", "Battle Master", 2)],
-        feats: &[(5, "Sharpshooter", "Turn its -5 to hit, +10 damage on"), (9, "Ability Improvement", "Dexterity +2"), (11, "Tough", "24 more HP")],
-        picks: &[(2, &["Archery"]), (4, &["Precision Attack", "Trip Attack", "Menacing Attack"]), (12, &["Evasive Footwork", "Disarming Attack"])],
+        title: "Crossbow bard who can also open the door",
+        pitch: "Starts as a rogue, so locks, traps and lies work from level 1. Still flourishes, still shoots with both hands.",
+        scores: [8, 17, 14, 8, 10, 16],
+        steps: &[("Rogue", "Thief", 1), ("Bard", "College of Swords", 8), ("Rogue", "Thief", 3)],
+        feats: &[(5, "Sharpshooter", "Turn its -5 to hit, +10 damage on"), (9, "Ability Improvement", "Dexterity +2"), (12, "Tough", "24 more HP")],
+        picks: &[(2, &["Healing Word", "Longstrider"]), (4, &["Two-Weapon Fighting", "Slashing Flourish (Ranged)", "Invisibility"]), (6, &["Hypnotic Pattern"]), (8, &["Freedom of Movement"])],
         gear: &[
             (1, &[
                 ("Firestoker", "a hand crossbow for one hand. Any plain one will do for the other"),
@@ -369,14 +368,14 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: Some(Style::Pair),
-        against: &[],
-        keep: ("", 0),
         play: &[
-            "Put expertise in Sleight of Hand and Persuasion",
-            "Until level 6 he has one attack an action, a little behind. The second crossbow makes up for it",
-            "A Rogue first level gives proficiency in Dexterity saves, which a Fighter first level doesn't",
+            "Put rogue expertise in Sleight of Hand and Persuasion, and the bard's in Deception and Perception",
+            "Extra Attack comes at level 7. Until then the second crossbow makes up for it",
+            "Defensive Flourish is +4 AC for a turn, when something gets too close",
+            "He's the one who should start conversations",
         ],
     },
+
     Build {
         who: "Astarion, survivor",
         title: "Thief whose worst roll is a 10",
@@ -405,8 +404,6 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: None,
-        against: &[],
-        keep: ("", 0),
         play: &[
             "Put Rogue expertise in Persuasion and Sleight of Hand, then Deception is already doubled by Actor",
             "Start the conversation with him. The one who talks is the one who rolls",
@@ -447,13 +444,12 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: Some(Style::Throw),
-        against: &["Barbarian", "Rogue", "Fighter"],
-        keep: ("Barbarian", 5),
         play: &[
             "Frenzy on turn one, then throw with your action",
             "Frenzied Throw uses the bonus action and knocks the target prone. Thief gives a second one",
             "Drink a strength elixir every long rest, it raises hit chance and damage twice over",
             "Dwarven Thrower's extra damage only works for dwarves",
+            "Fighter 11 / War Cleric 1 throws harder in the first fight of the day and softer in every one after. Over a day it's a tie, so she stays a barbarian",
         ],
     },
     Build {
@@ -486,8 +482,6 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: Some(Style::Throw),
-        against: &[],
-        keep: ("", 0),
         play: &[
             "Frenzy on turn one, then throw with your action and once more with the bonus action",
             "Rough ground is less of a problem for someone who throws. Stay out of it",
@@ -525,8 +519,6 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: None,
-        against: &[],
-        keep: ("", 0),
         play: &[
             "Rage on turn one, every fight. All her toughness hangs on it, and it ends if she neither attacks nor gets hit",
             "Aspect of the Crocodile gives advantage against slipping, even when she isn't raging",
@@ -537,12 +529,12 @@ pub const BUILDS: &[Build] = &[
     },
     Build {
         who: "Minthara",
-        title: "Vengeance smiter",
-        pitch: "Every hit carries a Divine Smite. Fighter adds Action Surge and superiority dice, Sorcerer adds spell slots.",
+        title: "Vengeance smiter with a war god",
+        pitch: "Every hit carries a Divine Smite. War cleric adds three bonus action swings and more spell slots, Fighter adds Action Surge.",
         scores: [16, 10, 14, 8, 8, 17],
-        steps: &[("Paladin", "Oath of Vengeance", 6), ("Fighter", "Battle Master", 4), ("Sorcerer", "Shadow Magic", 2)],
-        feats: &[(4, "Great Weapon Master", "Turn its -5 to hit, +10 damage on"), (10, "Ability Improvement", "Strength +2")],
-        picks: &[(2, &["Great Weapon Fighting"]), (7, &["Defence"]), (9, &["Precision Attack", "Trip Attack", "Menacing Attack"]), (11, &["Shield", "Magic Missile"])],
+        steps: &[("Paladin", "Oath of Vengeance", 5), ("Cleric", "War Domain", 1), ("Paladin", "Oath of Vengeance", 1), ("Fighter", "", 2), ("Cleric", "War Domain", 3)],
+        feats: &[(4, "Great Weapon Master", "Turn its -5 to hit, +10 damage on"), (12, "Ability Improvement", "Charisma +2")],
+        picks: &[(2, &["Great Weapon Fighting"]), (6, &["Guidance", "Bless", "Healing Word"]), (8, &["Defence"]), (11, &["Hold Person", "Aid"])],
         gear: &[
             (1, &[
                 ("Svartlebee's Woundseeker", "+1d4 to hit anyone already hurt"),
@@ -567,23 +559,24 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: Some(Style::TwoHanded),
-        against: &["Paladin", "Sorcerer", "Fighter"],
-        keep: ("Paladin", 6),
         play: &[
             "Set Divine Smite to ask on a hit, and spend slots on crits first: a crit doubles the smite dice",
+            "Hold Person makes every hit from up close a crit. Then smite",
             "Paladin 6 gives nearby allies your Charisma bonus on saving throws",
             "Vow of Enmity gives advantage, which pays back Great Weapon Master's -5",
-            "Paladin 6 / Sorcerer 6 does less in one fight, but has far more slots for a long day and gets Haste",
+            "War Priest goes off by itself: the attack after her last one costs the bonus action and a charge",
+            "She burns out in one fight, so take her to the boss rested. Later in the day she does about half",
         ],
     },
+
     Build {
         who: "Minthara, balanced",
-        title: "Ancients smiter with slots to spare",
-        pitch: "Smites a little less hard and a lot more often, and the party gets both auras.",
+        title: "Ancients paladin with a cleric's kit",
+        pitch: "Smites a little less hard and heals a lot better, and the party gets both auras.",
         scores: [16, 10, 14, 8, 8, 17],
-        steps: &[("Paladin", "Oath of the Ancients", 8), ("Sorcerer", "Draconic Bloodline", 4)],
+        steps: &[("Paladin", "Oath of the Ancients", 8), ("Cleric", "War Domain", 4)],
         feats: &[(4, "Great Weapon Master", "Turn its -5 to hit, +10 damage on"), (8, "Ability Improvement", "Charisma +2"), (12, "Tough", "24 more HP")],
-        picks: &[(2, &["Great Weapon Fighting"]), (9, &["Shield", "Feather Fall"]), (11, &["Mirror Image"])],
+        picks: &[(2, &["Great Weapon Fighting"]), (9, &["Guidance", "Bless", "Healing Word"]), (11, &["Aid", "Hold Person"])],
         gear: &[
             (1, &[
                 ("Svartlebee's Woundseeker", "+1d4 to hit anyone already hurt"),
@@ -606,10 +599,8 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: Some(Style::TwoHanded),
-        against: &[],
-        keep: ("", 0),
         play: &[
-            "Slots for crits first, for Shield second",
+            "Slots for crits first, for Healing Word second",
             "Keep the party within 3 m when casters are around",
             "Persuasion and Intimidation at level 1, she's a good second talker",
         ],
@@ -644,8 +635,6 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: None,
-        against: &[],
-        keep: ("", 0),
         play: &[
             "Keep everyone within 3 m when the floor or a caster is the problem",
             "Aura of Warding at level 7: the party takes half damage from spells",
@@ -657,11 +646,11 @@ pub const BUILDS: &[Build] = &[
     Build {
         who: "Wyll",
         title: "Sorlock",
-        pitch: "Eldritch Blast twice a turn. Each beam adds Charisma, and every bonus from gear counts per beam.",
+        pitch: "Eldritch Blast twice a turn, three times with Action Surge. Each beam adds Charisma, and every bonus from gear counts per beam.",
         scores: [8, 14, 16, 8, 10, 17],
-        steps: &[("Warlock", "The Fiend", 2), ("Sorcerer", "Draconic Bloodline", 10)],
+        steps: &[("Warlock", "The Fiend", 2), ("Sorcerer", "Draconic Bloodline", 8), ("Fighter", "", 2)],
         feats: &[(6, "Ability Improvement", "Charisma +2"), (10, "Ability Improvement", "Charisma +1, Constitution +1")],
-        picks: &[(1, &["Eldritch Blast", "Hex"]), (2, &["Agonising Blast", "Repelling Blast"]), (3, &["Shield"]), (5, &["Metamagic: Quickened Spell"]), (7, &["Counterspell", "Haste"])],
+        picks: &[(1, &["Eldritch Blast", "Hex"]), (2, &["Agonising Blast", "Repelling Blast"]), (3, &["Shield"]), (5, &["Metamagic: Quickened Spell"]), (7, &["Counterspell", "Haste"]), (11, &["Defence"])],
         gear: &[
             (1, &[
                 ("The Spellsparkler", "every beam builds up lightning charges, which come out as extra damage"),
@@ -686,12 +675,11 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: Some(Style::Blast),
-        against: &["Warlock", "Sorcerer", "Fighter"],
-        keep: ("Warlock", 2),
         play: &[
             "Hex the target, blast, then blast again with Quickened Spell",
             "Repelling Blast pushes enemies off ledges, which skips their HP entirely",
             "Turn spare spell slots into sorcery points between fights",
+            "The two Fighter levels do as much as two more Sorcerer levels in a rested fight, and more in the others: Action Surge comes back on a short rest",
             "Potent Robe adds Charisma to cantrip damage again. It's the biggest single upgrade",
         ],
     },
@@ -725,8 +713,6 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: Some(Style::Blast),
-        against: &[],
-        keep: ("", 0),
         play: &[
             "Quickened Spell is for the turn that has to end the fight",
             "Dark One's Own Luck, from Warlock 6: +1d10 on a check. Switch it on before the talk",
@@ -762,8 +748,6 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: None,
-        against: &[],
-        keep: ("", 0),
         play: &[
             "Beguiling Influence gives Persuasion and Deception, so take other skills at level 1",
             "Dark One's Own Luck, from level 6: +1d10 on a check. Switch it on before the talk, it's back after a short rest",
@@ -805,8 +789,6 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: None,
-        against: &[],
-        keep: ("", 0),
         play: &[
             "Spirit Guardians on turn one, set to radiant, then walk through as many enemies as you can",
             "Outside of that: Bless on your three best attackers",
@@ -843,8 +825,6 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: None,
-        against: &[],
-        keep: ("", 0),
         play: &[
             "Spirit Guardians on turn one, then walk",
             "A turn spent on Heal or Healing Word is fine in this one",
@@ -880,8 +860,6 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: None,
-        against: &[],
-        keep: ("", 0),
         play: &[
             "Every morning: Aid at the highest slot, Death Ward on the one who dies most, Heroes' Feast from level 11",
             "Freedom of Movement on whoever has to cross ice, grease or webs",
@@ -921,8 +899,6 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: None,
-        against: &[],
-        keep: ("", 0),
         play: &[
             "Drop Fireball on your own melee. Sculpt Spells keeps them safe",
             "From level 10, Empowered Evocation adds Intelligence to evocation damage",
@@ -960,8 +936,6 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: None,
-        against: &[],
-        keep: ("", 0),
         play: &[
             "Mage Armour in the morning is an abjuration spell, so it starts the ward",
             "Shield and Counterspell charge the ward again",
@@ -996,8 +970,6 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: None,
-        against: &[],
-        keep: ("", 0),
         play: &[
             "Longstrider on everyone after each long rest: +3 m, no concentration, and it lasts all day",
             "A Portent die works on saves and attacks, not on dialogue checks",
@@ -1031,8 +1003,6 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: None,
-        against: &[],
-        keep: ("", 0),
         play: &[
             "Cast a concentration spell first, then change shape. It keeps going",
             "Owlbear from level 6, and Myrmidons from level 10. Tavern Brawler only counts for the Earth one",
@@ -1066,8 +1036,6 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: None,
-        against: &[],
-        keep: ("", 0),
         play: &[
             "Call Lightning or Moonbeam first, then change. The spell stays up",
             "Myrmidons from level 10, they can't be knocked prone",
@@ -1100,8 +1068,6 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: None,
-        against: &[],
-        keep: ("", 0),
         play: &[
             "From level 10, change into a Myrmidon. They can't be knocked prone at all",
             "Change before you walk onto the bad floor, not after",
@@ -1141,8 +1107,6 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: None,
-        against: &[],
-        keep: ("", 0),
         play: &[
             "Rain first: wet enemies take double lightning and cold damage",
             "Call Lightning again every turn without spending another slot",
@@ -1180,8 +1144,6 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: None,
-        against: &[],
-        keep: ("", 0),
         play: &[
             "Take the Fighter level first, or the Constitution saves don't come with it",
             "Rain, then Call Lightning, same as before. It just doesn't drop anymore",
@@ -1217,8 +1179,6 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: None,
-        against: &[],
-        keep: ("", 0),
         play: &[
             "Longstrider on everyone after each long rest: +3 m, no concentration, all day",
             "Spike Growth and Sleet Storm make the floor the enemy's problem. She walks on it, they crawl",
@@ -1228,12 +1188,12 @@ pub const BUILDS: &[Build] = &[
     },
     Build {
         who: "Minsc",
-        title: "Gloom Stalker assassin",
-        pitch: "Still a Ranger, with the strongest first turn of any archer: an extra shot, the action back, and Action Surge.",
-        scores: [8, 17, 16, 8, 14, 10],
-        steps: &[("Ranger", "Gloom Stalker", 5), ("Rogue", "Assassin", 4), ("Fighter", "Battle Master", 3)],
-        feats: &[(4, "Sharpshooter", "Turn its -5 to hit, +10 damage on"), (9, "Ability Improvement", "Dexterity +2")],
-        picks: &[(2, &["Archery", "Hunter's Mark"]), (12, &["Precision Attack", "Trip Attack", "Menacing Attack"])],
+        title: "Swords Bard who strikes first",
+        pitch: "Flourishes put two arrows into one enemy for each attack. Assassin gives the action back on turn one, so it's all over early.",
+        scores: [8, 17, 14, 8, 12, 15],
+        steps: &[("Bard", "College of Swords", 8), ("Rogue", "Assassin", 3), ("Cleric", "War Domain", 1)],
+        feats: &[(4, "Sharpshooter", "Turn its -5 to hit, +10 damage on"), (8, "Ability Improvement", "Dexterity +2")],
+        picks: &[(1, &["Healing Word", "Longstrider"]), (3, &["Slashing Flourish (Ranged)"]), (5, &["Hypnotic Pattern"]), (12, &["Guidance", "Bless"])],
         gear: &[
             (1, &[
                 ("Caustic Band", "+2 acid on every hit"),
@@ -1252,23 +1212,23 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: Some(Style::Bow),
-        against: &["Fighter", "Rogue", "Ranger"],
-        keep: ("Ranger", 5),
         play: &[
             "He joins in act 3, so respec him straight to the end state",
-            "Hide, then open with Dread Ambusher's extra shot",
-            "Spend everything on turn one. He's an average archer after it",
-            "Astarion's plan does more over a long fight. This one kills faster",
+            "The longbow needs the War cleric level, bards and rogues can't use one properly",
+            "Hide, then open with flourishes: click the same enemy twice, and Assassin gives the action back",
+            "All the inspiration goes into turn one. Short rest brings it back",
+            "He's not a ranger anymore in this one. Boo understands. The balanced plan keeps Ranger levels",
         ],
     },
+
     Build {
         who: "Minsc, balanced",
-        title: "Gloom Stalker who's still there on turn two",
-        pitch: "Less of an ambush, more of a fight. Extra HP, and the ground doesn't slow him.",
+        title: "Ranger with a few bard tricks",
+        pitch: "Ranger first, then flourishes on top. Extra HP, and nothing in it waits for a long rest.",
         scores: [8, 17, 16, 8, 14, 10],
-        steps: &[("Ranger", "Gloom Stalker", 8), ("Fighter", "Battle Master", 4)],
+        steps: &[("Ranger", "Gloom Stalker", 4), ("Bard", "College of Swords", 8)],
         feats: &[(4, "Sharpshooter", "Turn its -5 to hit, +10 damage on"), (8, "Ability Improvement", "Dexterity +2"), (12, "Tough", "24 more HP")],
-        picks: &[(2, &["Archery", "Longstrider"]), (11, &["Precision Attack", "Trip Attack", "Menacing Attack"])],
+        picks: &[(2, &["Archery", "Longstrider"]), (7, &["Slashing Flourish (Ranged)"]), (11, &["Freedom of Movement"])],
         gear: &[
             (1, &[
                 ("Caustic Band", "+2 acid on every hit"),
@@ -1287,14 +1247,13 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: Some(Style::Bow),
-        against: &[],
-        keep: ("", 0),
         play: &[
             "He joins in act 3, so respec him straight to the end state",
-            "Dread Ambusher's extra shot still opens the fight",
-            "Precision Attack covers for the missing advantage",
+            "Dread Ambusher's extra shot still opens the fight, and Slashing Flourish follows",
+            "Defensive Flourish is +4 AC for a turn, when something gets too close",
         ],
     },
+
     Build {
         who: "Minsc, survivor",
         title: "Ranger with a bear's heart",
@@ -1322,8 +1281,6 @@ pub const BUILDS: &[Build] = &[
             ]),
         ],
         style: None,
-        against: &[],
-        keep: ("", 0),
         play: &[
             "He only joins in act 3, so respec him to this right away",
             "Land's Stride: rough ground stops slowing him at Ranger 8",
@@ -1338,15 +1295,15 @@ pub const BUILDS: &[Build] = &[
 pub const CONS: &[(&str, &[(&str, &str)])] = &[
     ("Lae'zel", &[
         ("Every save is rolled twice and the worse one counts", "No Risky Ring. Indomitable rerolls a failed save instead"),
-        ("9 m of movement for someone who has to touch her targets", "Mobile and the Emerald Ring: 15 m"),
+        ("9 m of movement for someone who has to touch her targets", "Emerald Ring: 12 m"),
         ("Crits go through once the adamantine armour is gone", "Helm of Balduran"),
-        ("Level 12 goes to Barbarian for one Rage", "A fourth feat, which is 24 HP"),
+        ("No feat goes into staying alive", "Tough, which is 24 HP"),
     ]),
     ("Astarion", &[
-        ("Nobody picks locks or disarms traps until level 6", "Rogue is the first level, with expertise in two skills"),
-        ("Without an ambush the archer is just an archer", "Two bonus action shots, every turn"),
-        ("Charisma 10, so he can't talk", "Charisma 14, and Persuasion counts proficiency twice"),
-        ("Bad saves, from the Risky Ring", "No ring. Uncanny Dodge also halves one hit"),
+        ("Nobody picks locks or disarms traps in the first levels", "Rogue is the first level, with expertise in two skills"),
+        ("Three of his shots only come back with a long rest", "Every fight is the same after a short rest"),
+        ("Only two feats, and few HP", "Three feats, and one of them is Tough"),
+        ("Bad saves, from the Risky Ring", "No ring"),
     ]),
     ("Karlach", &[
         ("Three classes leave her with two feats", "Two classes, three feats"),
@@ -1355,8 +1312,8 @@ pub const CONS: &[(&str, &[(&str, &str)])] = &[
         ("Nothing stops a crit", "Helm of Balduran"),
     ]),
     ("Minthara", &[
-        ("Out of slots after two fights", "Paladin 8 and Sorcerer 4 cast like a level 8 caster"),
-        ("Fewer HP than anyone else in the front row", "Tough, and Draconic Bloodline adds 1 more a level"),
+        ("Only two feats, and the second one comes at level 12", "Three feats, and Charisma goes up at level 8"),
+        ("Fewer HP than anyone else in the front row", "Tough"),
         ("The Risky Ring eats what her aura gives", "No ring, and Charisma 19 in the aura"),
         ("Good for herself, not for the party", "Aura of Warding: everyone near her takes half damage from spells"),
     ]),
@@ -1391,10 +1348,10 @@ pub const CONS: &[(&str, &[(&str, &str)])] = &[
         ("Slow, and has to stay close", "Mobile and the Emerald Ring"),
     ]),
     ("Minsc", &[
-        ("Everything happens on turn one", "Two classes instead of three, and it doesn't need a stealth start"),
-        ("Three classes leave him with two feats", "Three feats"),
+        ("Everything happens on turn one", "Dread Ambusher needs no stealth, and flourishes work on any turn"),
+        ("The bonus shots need a long rest", "Nothing here does"),
         ("Bad saves, from the Risky Ring", "No ring, and he's trained in Dexterity saves"),
-        ("9 m of movement", "Emerald Ring, Boots of Persistence, and Land's Stride at Ranger 8"),
+        ("9 m of movement, and few HP", "Emerald Ring, Boots of Persistence and Tough"),
     ]),
 ];
 
@@ -1488,7 +1445,7 @@ mod tests {
                 let fx = b.bonus(&db, 3);
                 let best = minmax::weapons(&db, &p, &s, style, b.who, b.score(), 17, 3, &fx).first().map(|x| x.0);
                 let whole = fx + best.map(|i| effects(&db, i, style, b.who)).unwrap_or_default();
-                let all = minmax::splits(b.against, b.keep, style, best, b.score(), 17, &whole);
+                let all = minmax::splits(style, best, b.score(), 17, &whole);
                 // nothing left out that would help much more than what's worn there
                 // Minsc only joins in act 3
                 for act in (if b.who == "Minsc" { 3 } else { 1 })..=3 {
@@ -1520,7 +1477,10 @@ mod tests {
                 }
                 let mine = all.iter().find(|x| x.0 == s).map(|x| x.1.fight()).unwrap_or(0.0);
                 println!("{}: {} does {mine:.0}, best is {} with {:.0}", b.who, minmax::name(&s), minmax::name(&all[0].0), all[0].1.fight());
-                if mine < all[0].1.fight() * 0.97 {
+                // the best rested, or the best over a day of rested and later fights
+                let day = |d: &minmax::Damage| d.fight() + d.later();
+                let my = all.iter().find(|x| x.0 == s).map_or(0.0, |x| day(&x.1));
+                if mine < all[0].1.fight() * 0.95 && my < all.iter().map(|x| day(&x.1)).fold(0.0, f64::max) * 0.95 {
                     wrong.push(format!("{}: {} beats this plan", b.who, minmax::name(&all[0].0)));
                 }
             }

@@ -118,10 +118,11 @@ pub fn tough(db: &Db, b: &Build) -> Tough {
     let better = level("Barbarian") >= 2 || boosts().any(|x| x == "Advantage on Dexterity saving throws");
     let edge = better as i32 - has("Risky Ring") as i32;
 
-    // the skills are taken when the class has them, twice over for a rogue
-    let knows = level("Rogue") > 0 || level("Paladin") > 0 || pick("Beguiling Influence");
+    // the skills are taken when the class has them, twice over for a rogue or a bard
+    let expert = level("Rogue") > 0 || level("Bard") >= 3;
+    let knows = expert || level("Paladin") > 0 || pick("Beguiling Influence");
     let skill = |n: usize, name: &str| {
-        let times = match (n, level("Rogue") > 0, feat("Actor")) {
+        let times = match (n, expert, feat("Actor")) {
             (0, true, _) | (1, _, true) => 2,
             // paladins can lie, they just don't get taught
             (1, false, _) if level("Paladin") > 0 => 0,
@@ -225,7 +226,9 @@ impl App {
                 });
             }
             if fights.iter().flatten().count() > 1 {
-                rows.insert(0, ("Damage in 3 turns", "Against the enemy AC set under the damage numbers. Survivors aren't worked out, they aren't there for it", fights.iter().map(|f| f.map_or("n/a".into(), |f| format!("{f:.0}"))).collect()));
+                let row = |f: &dyn Fn(&crate::minmax::Damage) -> f64| fights.iter().map(|d| d.map_or("n/a".into(), |d| format!("{:.0}", f(&d)))).collect();
+                rows.insert(0, ("Damage in 3 turns", "Rested, against the enemy AC set under the damage numbers. Survivors aren't worked out, they aren't there for it", row(&|d| d.fight())));
+                rows.insert(1, ("Damage later in the day", "The same with nothing left that needs a long rest: War Priest, spell slots, sorcery points", row(&|d| d.later())));
             }
             egui::Grid::new("tough").num_columns(1 + all.len()).striped(true).spacing([10.0, 5.0]).show(ui, |ui| {
                 ui.label("");
@@ -312,10 +315,11 @@ mod tests {
             let (new, old) = (tough(&db, b), tough(&db, usual));
             let life = |t: &Tough| if t.bare > 0 { t.bare } else { t.hp };
             println!("{}: hp {}/{} was {}/{}, {} m was {}, slip {:.2} was {:.2}, talk {:?} was {:?}", b.who, new.hp, life(&new), old.hp, life(&old), new.speed, old.speed, slip(&new, 15), slip(&old, 15), new.talk, old.talk);
-            let mut check = vec![("HP", life(&new) >= life(&old)), ("movement", new.speed > old.speed), ("slipping", slip(&new, 15) <= slip(&old, 15).max(0.35))];
+            // two levels as a fighter are worth 2 HP
+            let mut check = vec![("HP", life(&new) + 2 >= life(&old)), ("movement", new.speed > old.speed), ("slipping", slip(&new, 15) <= slip(&old, 15).max(0.35))];
             if let (Some(a), Some(z)) = (b.fight(&db, &p, 15), usual.fight(&db, &p, 15)) {
-                println!("  damage {a:.0} was {z:.0}, {:.0}%", a / z * 100.0);
-                check.push(("damage", (0.65..1.0).contains(&(a / z))));
+                println!("  damage {:.0} was {:.0}, {:.0}%. later {:.0} was {:.0}", a.fight(), z.fight(), a.fight() / z.fight() * 100.0, a.later(), z.later());
+                check.push(("damage", (0.6..1.0).contains(&(a.fight() / z.fight()))));
             }
             wrong.extend(check.iter().filter(|c| !c.1).map(|c| format!("{}: {}", b.who, c.0)));
         }

@@ -240,7 +240,7 @@ struct App {
     talk_dc: i32,
     ranks: Option<pages::Ranks>,
     /// damage of a build against an AC, for the plans next to each other
-    fights: std::collections::HashMap<(usize, i32), Option<f64>>,
+    fights: std::collections::HashMap<(usize, i32), Option<minmax::Damage>>,
     /// the Builds tab: part of the page, character level, what's being explained
     plan: levelup::Plan,
     map: Option<mapview::MapView>,

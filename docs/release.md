@@ -2,12 +2,12 @@ bg3 items, spells, enemies, quests, people, maps and builds. offline. reads ur o
 
 | | |
 |---|---|
-| **file** | [bg3.exe](https://github.com/arthiccc/bg3/releases/download/0.17.0/bg3.exe) |
+| **file** | [bg3.exe](https://github.com/arthiccc/bg3/releases/download/0.18.0/bg3.exe) |
 | **runs on** | windows 10 or 11, 64-bit (x64). no arm, 32-bit, mac or linux build |
 | **size** | @SIZE@ |
 | **type** | the app itself, not an installer or a zip |
 | **signed** | no, so windows will warn u (see below) |
-| **built by** | [github actions](https://github.com/arthiccc/bg3/actions/workflows/build.yml), from [this code](https://github.com/arthiccc/bg3/tree/0.17.0) |
+| **built by** | [github actions](https://github.com/arthiccc/bg3/actions/workflows/build.yml), from [this code](https://github.com/arthiccc/bg3/tree/0.18.0) |
 | **sha256** | `@SHA256@` |
 
 to check ur copy, run `Get-FileHash bg3.exe` in powershell. it should give the same sha256.
@@ -20,20 +20,28 @@ to check ur copy, run `Get-FileHash bg3.exe` in powershell. it should give the s
 
 **needs:** baldur's gate 3 on the same pc. if windows says `VCRUNTIME140.dll` is missing, install microsoft's [visual c++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). it never writes to the game folder.
 
-![lae'zel's three plans, then the balanced astarion, wyll and gale](https://raw.githubusercontent.com/arthiccc/bg3/main/docs/0.17.0.gif)
+![lae'zel's cleric level, then astarion as a swords bard and the splits table](https://raw.githubusercontent.com/arthiccc/bg3/main/docs/0.18.0.gif)
 
-## new in 0.17.0
+## new in 0.18.0
 
-**a third build for everyone: balanced.** the damage plans have holes. this one starts from what's wrong w/ each character's damage plan and fixes that, and keeps most of the damage
+**damage builds redone, w/ all 12 classes.** the calculator only knew 7 classes, and i made it keep some of them. now it tries every split over up to three classes, 12,838 of them, and nothing is forced
 
-- **what's wrong, and the fix:** the list is on top of every balanced page. bad saves from the risky ring, 9 m of movement, only two feats, nobody to pick locks before level 6, and so on
-- **what it costs:** between 14% and 35% of the damage over three turns. astarion loses the least, minsc the most
-- **what it gives:** more movement for everyone, and more hp for everyone but wyll. he keeps the same hp and gets better at talking
-- **all three next to each other:** damage, hp, movement, slipping, crits and dialogue odds in one table
+| over 3 turns, AC 15 | before | now | later in the day |
+|---|---|---|---|
+| lae'zel: fighter 11 / cleric 1 | 471 | **553** | 448 |
+| astarion: bard 8 / fighter 3 / cleric 1 | 355 | **521** | 437 |
+| astarion, crossbows: bard 6 / rogue 4 / fighter 2 | 391 | **500** | 500 |
+| minthara: paladin 6 / cleric 4 / fighter 2 | 387 | **537** | 275 |
+| minsc: bard 8 / rogue 3 / cleric 1 | 356 | **512** | 431 |
+| wyll: warlock 2 / sorcerer 8 / fighter 2 | 339 | **339** | 226 |
+| karlach: same as before | 436 | **436** | 436 |
 
-shadowheart, gale, halsin and jaheira have no damage number, cuz the calculator only does attacks
+- **why cleric:** one war domain level is a bonus action attack, 3 times per long rest
+- **why bard:** swords bard's slashing flourish shoots two arrows for one attack, and both can hit the same guy. it comes back on a short rest
+- **later in the day:** new column for when everything that needs a long rest is gone, cuz some builds only look good in the first fight
+- **balanced plans** for lae'zel, astarion, minthara and minsc are redone too. they do 64% to 77% of the new damage, w/ more movement and hp
 
-the staying alive builds came in [0.16.0](https://github.com/arthiccc/bg3/releases/tag/0.16.0).
+a plan is within 5% of the best split, either rested or over a day. minsc isn't a ranger in his damage plan anymore, his balanced one still is. not counted yet: hexblade, arcane archer and monks punching
 
 ## good to know
 

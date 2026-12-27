@@ -509,7 +509,7 @@ mod tests {
             assert!(scores(b, 12).iter().all(|s| (8..=20).contains(s)), "{}: {:?}", b.who, scores(b, 12));
         }
         let astarion = BUILDS.iter().find(|b| b.who == "Astarion").unwrap();
-        assert_eq!((scores(astarion, 8)[1], scores(astarion, 9)[1], scores(astarion, 12)[1]), (17, 19, 20));
+        assert_eq!((scores(astarion, 10)[1], scores(astarion, 11)[1], scores(astarion, 12)[1]), (17, 19, 19));
     }
 
     /// Every choice of every plan can be explained. Needs the game.

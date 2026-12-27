@@ -17,12 +17,17 @@ pub enum Style {
     Blast,
 }
 
-pub const CLASSES: [&str; 7] = ["Fighter", "Barbarian", "Ranger", "Rogue", "Paladin", "Sorcerer", "Warlock"];
+pub const CLASSES: [&str; 12] = ["Fighter", "Barbarian", "Ranger", "Rogue", "Paladin", "Sorcerer", "Warlock", "Cleric", "Bard", "Monk", "Druid", "Wizard"];
 
 /// Levels in each of CLASSES.
-pub type Split = [u32; 7];
+pub type Split = [u32; 12];
 
-const FEATS: [&[u32]; 7] = [&[4, 6, 8, 12], &[4, 8, 12], &[4, 8, 12], &[4, 8, 10, 12], &[4, 8, 12], &[4, 8, 12], &[4, 8, 12]];
+const FEATS: [&[u32]; 12] = {
+    let mut all: [&[u32]; 12] = [&[4, 8, 12]; 12];
+    all[0] = &[4, 6, 8, 12];
+    all[3] = &[4, 8, 10, 12];
+    all
+};
 
 pub fn feats(s: &Split) -> usize {
     s.iter().zip(FEATS).map(|(n, at)| at.iter().filter(|a| *a <= n).count()).sum()
@@ -32,13 +37,20 @@ pub fn feats(s: &Split) -> usize {
 pub struct Damage {
     /// the first turn, with everything that only works then
     pub opening: f64,
+    /// each of the two turns after it
     pub turn: f64,
+    /// how much of the fight only comes back with a long rest
+    pub spent: f64,
 }
 
 impl Damage {
     /// Three turns, about how long a fight lasts.
     pub fn fight(&self) -> f64 {
         self.opening + 2.0 * self.turn
+    }
+    /// The same fight later in the day, with all of that used up.
+    pub fn later(&self) -> f64 {
+        self.fight() - self.spent
     }
 }
 
@@ -201,16 +213,18 @@ fn between(x: f64, f: impl Fn(i32) -> f64) -> f64 {
 /// (chance to hit, chance to crit) with gear that helps some of the time.
 fn odds(bonus: f64, ac: i32, fx: &Fx) -> (f64, f64) {
     let mix = |pick: &dyn Fn((f64, f64)) -> f64| {
-        between(bonus, |b| between(fx.crit, |c| {
-            let at = |e| pick(chances(b, ac, 20 - c, e));
-            at(Edge::None) * (1.0 - fx.edge) + at(Edge::Advantage) * fx.edge
-        }))
+        between(bonus, |b| {
+            between(fx.crit, |c| {
+                let at = |e| pick(chances(b, ac, 20 - c, e));
+                at(Edge::None) * (1.0 - fx.edge) + at(Edge::Advantage) * fx.edge
+            })
+        })
     };
     (mix(&|x| x.0), mix(&|x| x.1))
 }
 
 pub fn damage(s: &Split, style: Style, item: Option<&Item>, score: i32, ac: i32, fx: &Fx) -> Option<Damage> {
-    let [fighter, barbarian, ranger, rogue, paladin, sorcerer, warlock] = *s;
+    let [fighter, barbarian, ranger, rogue, paladin, sorcerer, warlock, cleric, bard, monk, druid, wizard] = *s;
     let level: u32 = s.iter().sum();
     let count = feats(s) as i32;
     // the feat that makes the style work comes first, then the ability up to 20
@@ -228,7 +242,13 @@ pub fn damage(s: &Split, style: Style, item: Option<&Item>, score: i32, ac: i32,
         if warlock < 2 {
             return None;
         }
-        let beams = if level >= 10 { 3.0 } else if level >= 5 { 2.0 } else { 1.0 };
+        let beams = if level >= 10 {
+            3.0
+        } else if level >= 5 {
+            2.0
+        } else {
+            1.0
+        };
         let bonus = (ability + proficiency) as f64 + fx.hit;
         let flat = ability as f64 * (1.0 + fx.again) + fx.flat;
         let mut each = strike(bonus, 5.5 + fx.dice, flat).0;
@@ -239,17 +259,23 @@ pub fn damage(s: &Split, style: Style, item: Option<&Item>, score: i32, ac: i32,
         // Quickened Spell: a second blast for 3 sorcery points, once a turn while they last
         let quick = if sorcerer >= 3 { (sorcerer / 3).min(3) as f64 } else { 0.0 };
         let surge = if fighter >= 2 { cast } else { 0.0 };
-        return Some(Damage { opening: cast + surge + quick.min(1.0) * cast, turn: cast + (quick - 1.0).max(0.0) / 2.0 * cast });
+        return Some(Damage { opening: cast + surge + quick.min(1.0) * cast, turn: cast + (quick - 1.0).max(0.0) / 2.0 * cast, spent: quick * cast });
     }
 
     let (mut dice, flat, enchantment) = weapon(item?)?;
     let shot = matches!(style, Style::Bow | Style::Pair);
-    let set = if fighter >= 11 { 3.0 } else if [fighter, barbarian, ranger, paladin].iter().any(|n| *n >= 5) { 2.0 } else { 1.0 };
+    let set = if fighter >= 11 {
+        3.0
+    } else if [fighter, barbarian, ranger, paladin, monk, warlock].iter().any(|n| *n >= 5) || bard >= 6 || wizard >= 6 {
+        2.0
+    } else {
+        1.0
+    };
     let mut hit = (ability + proficiency + enchantment) as f64 + fx.hit + fx.skill * proficiency as f64;
     dice += fx.dice;
-    // the other hand only adds the ability with a fighting style nobody here takes
-    let bare = flat + enchantment as f64 + fx.flat;
-    let mut plus = bare + ability as f64 * (1.0 + fx.again);
+    // the other hand only adds the ability with Two-Weapon Fighting, from Swords Bard
+    let bare = flat + enchantment as f64 + fx.flat + if bard >= 3 { ability as f64 } else { 0.0 };
+    let mut plus = flat + enchantment as f64 + fx.flat + ability as f64 * (1.0 + fx.again);
     if shot && (ranger >= 2 || fighter >= 1) {
         hit += 2.0; // Archery
     }
@@ -261,39 +287,82 @@ pub fn damage(s: &Split, style: Style, item: Option<&Item>, score: i32, ac: i32,
         plus += ability as f64;
     }
     let all_in = style != Style::Throw && count > 0;
-    let best = |plus: f64| {
-        let normal = strike(hit, dice, plus);
-        let brave = strike(hit - 5.0, dice, plus + 10.0);
+    let best = |more: f64, plus: f64| {
+        let normal = strike(hit, dice + more, plus);
+        let brave = strike(hit - 5.0, dice + more, plus + 10.0);
         if all_in && brave.0 > normal.0 { brave } else { normal }
     };
-    let (each, h, c) = best(plus);
-    // Berserker's bonus action attack or throw, a second crossbow, and Thief's extra bonus action
-    let bonus = if style == Style::Pair || (barbarian >= 3 && !shot) { 1.0 + (rogue >= 3) as u32 as f64 } else { 0.0 };
-    let extra = bonus * if style == Style::Pair { best(bare).0 } else { each };
-    // once a turn, if any of the turn's attacks hit
+    let (each, h, c) = best(0.0, plus);
+    // what a bonus action does: Berserker's attack or throw, or the second crossbow.
+    // Thief has two of them
+    let actions = if style == Style::Bow { 1 } else { 1 + (rogue >= 3) as usize };
+    let quick = if style == Style::Pair {
+        best(0.0, bare).0
+    } else if barbarian >= 3 && !shot {
+        each
+    } else {
+        0.0
+    };
+    // War Priest: a bonus action for a whole attack, a few times a day
+    let mut priest = if cleric > 0 { 3 + [5, 8, 11].iter().filter(|l| cleric >= **l).count() } else { 0 };
+    // Swords Bard: an attack with an inspiration die on it. Slashing Flourish shoots
+    // two arrows for one, in melee it needs a second enemy, so there it's one hit
+    let die = if bard >= 10 {
+        5.5
+    } else if bard >= 5 {
+        4.5
+    } else {
+        3.5
+    };
+    let flourish = best(die, plus).0 * if shot { 2.0 } else { 1.0 } - each;
+    let mut inspired = if bard >= 3 { 3 + (bard >= 5) as usize + (bard >= 8) as usize } else { 0 };
     let sneak = |attacks: f64| if shot && rogue > 0 { (rogue.div_ceil(2) as f64 * 3.5 + fx.sneak) * (1.0 - (1.0 - h).powf(attacks) + c) } else { 0.0 };
     // superiority dice, spread over the fight
     let count = if fighter >= 7 { 5.0 } else { 4.0 };
     let die = if fighter >= 10 { 5.5 } else { 4.5 };
     let maneuvers = if fighter >= 3 { count * die / 3.0 } else { 0.0 };
 
-    let smites = if paladin >= 2 && style == Style::TwoHanded { smite((sorcerer + paladin / 2) as usize, (3.0 * (set + bonus) * h).round() as usize) * (1.0 + c / h) / 3.0 } else { 0.0 };
-
-    let turn = set * each + extra + sneak(set + bonus) + maneuvers + smites;
-    let mut opening = turn;
-    if barbarian >= 3 && !shot {
-        opening -= each; // going into a frenzy takes a bonus action
+    let (mut turns, mut swings, mut spent) = ([0.0; 3], 0.0, 0.0);
+    for (n, turn) in turns.iter_mut().enumerate() {
+        let mut attacks = set;
+        if n == 0 {
+            // Action Surge, and Assassin's Alacrity gives the action back
+            attacks += set * ((fighter >= 2) as u32 + (rogue >= 3 && style == Style::Bow) as u32) as f64;
+            // Dread Ambusher: one more attack, with 1d8
+            if ranger >= 3 && shot {
+                attacks += 1.0;
+                *turn += 4.5 * h;
+            }
+        }
+        *turn += attacks * each + maneuvers;
+        let used = inspired.min(attacks as usize);
+        inspired -= used;
+        *turn += used as f64 * flourish;
+        // Font of Inspiration, from level 5, brings them back on a short rest
+        if bard < 5 {
+            spent += used as f64 * flourish;
+        }
+        // raging takes the first one
+        let free = actions - (n == 0 && barbarian >= 1 && !shot) as usize;
+        let holy = if each > quick { priest.min(free) } else { 0 };
+        priest -= holy;
+        *turn += holy as f64 * each + (free - holy) as f64 * quick;
+        spent += holy as f64 * (each - quick);
+        attacks += used as f64 * if shot { 1.0 } else { 0.0 } + if quick > 0.0 { free } else { holy } as f64;
+        // once a turn, if any of the turn's attacks hit
+        *turn += sneak(attacks);
+        if cleric >= 8 {
+            *turn += 4.5 * (1.0 - (1.0 - h).powf(attacks)); // Divine Strike
+        }
+        swings += attacks;
     }
-    if fighter >= 2 {
-        opening += set * each; // Action Surge
+    if paladin >= 2 && style == Style::TwoHanded {
+        let full = sorcerer + cleric + bard + druid + wizard;
+        let smites = smite((full + paladin / 2 + ranger / 2) as usize, warlock, (swings * h).round() as usize) * (1.0 + c / h);
+        spent += smites;
+        turns.iter_mut().for_each(|t| *t += smites / 3.0);
     }
-    if ranger >= 3 && shot {
-        opening += each + 4.5 * h; // Dread Ambusher: one more attack, with 1d8
-    }
-    if rogue >= 3 && style == Style::Bow {
-        opening += set * each; // Assassin's Alacrity gives the action back
-    }
-    Some(Damage { opening, turn })
+    Some(Damage { opening: turns[0], turn: (turns[1] + turns[2]) / 2.0, spent })
 }
 
 /// Every piece of armour and jewellery that adds damage by an act, best first:
@@ -319,25 +388,13 @@ pub fn gear<'a>(db: &'a Db, p: &Places, s: &Split, style: Style, who: &str, weap
 /// Divine Smite with the `hits` best spell slots a caster of this level has: 2d8,
 /// and 1d8 more for each slot level up to 5d8.
 // slots go in, god comes out
-fn smite(caster: usize, hits: usize) -> f64 {
-    const SLOTS: [[usize; 6]; 13] = [
-        [0; 6],
-        [2, 0, 0, 0, 0, 0],
-        [3, 0, 0, 0, 0, 0],
-        [4, 2, 0, 0, 0, 0],
-        [4, 3, 0, 0, 0, 0],
-        [4, 3, 2, 0, 0, 0],
-        [4, 3, 3, 0, 0, 0],
-        [4, 3, 3, 1, 0, 0],
-        [4, 3, 3, 2, 0, 0],
-        [4, 3, 3, 3, 1, 0],
-        [4, 3, 3, 3, 2, 0],
-        [4, 3, 3, 3, 2, 1],
-        [4, 3, 3, 3, 2, 1],
-    ];
+fn smite(caster: usize, warlock: u32, hits: usize) -> f64 {
+    const SLOTS: [[usize; 6]; 13] = [[0; 6], [2, 0, 0, 0, 0, 0], [3, 0, 0, 0, 0, 0], [4, 2, 0, 0, 0, 0], [4, 3, 0, 0, 0, 0], [4, 3, 2, 0, 0, 0], [4, 3, 3, 0, 0, 0], [4, 3, 3, 1, 0, 0], [4, 3, 3, 2, 0, 0], [4, 3, 3, 3, 1, 0], [4, 3, 3, 3, 2, 0], [4, 3, 3, 3, 2, 1], [4, 3, 3, 3, 2, 1]];
     let all = SLOTS[caster.min(12)].iter().enumerate().flat_map(|(l, n)| std::iter::repeat_n((l + 2).min(5) as f64 * 4.5, *n));
-    let mut all: Vec<f64> = all.collect();
-    all.reverse();
+    // a warlock's few are always the biggest it can cast
+    let pact = [0, 1, 2, 3][(warlock > 0) as usize + (warlock > 1) as usize + (warlock > 10) as usize];
+    let mut all: Vec<f64> = all.chain(std::iter::repeat_n((warlock.div_ceil(2) + 1).min(5) as f64 * 4.5, pact)).collect();
+    all.sort_by(|a, b| b.total_cmp(a));
     all.iter().take(hits).sum()
 }
 
@@ -397,32 +454,39 @@ pub fn weapons<'a>(db: &'a Db, p: &Places, s: &Split, style: Style, who: &str, s
     v
 }
 
-/// Every way to spend 12 levels on `from`, best three-turn fight first.
+/// Every way to spend 12 levels on up to three classes, best three-turn fight first.
 // tries every class split there is, like a wizard at a buffet
-pub fn splits(from: &[&str], keep: (&str, u32), style: Style, item: Option<&Item>, score: i32, ac: i32, fx: &Fx) -> Vec<(Split, Damage)> {
-    let at: Vec<usize> = from.iter().filter_map(|c| CLASSES.iter().position(|x| x == c)).collect();
-    let keep = (CLASSES.iter().position(|x| *x == keep.0).unwrap_or(0), keep.1);
-    let mut all = vec![];
-    fn fill(at: &[usize], left: u32, s: Split, out: &mut Vec<Split>) {
-        match at {
-            [] => {}
-            [last] => {
-                let mut s = s;
-                s[*last] = left;
-                out.push(s);
-            }
-            [one, rest @ ..] => {
-                for n in 0..=left {
-                    let mut s = s;
-                    s[*one] = n;
-                    fill(rest, left - n, s, out);
+pub fn splits(style: Style, item: Option<&Item>, score: i32, ac: i32, fx: &Fx) -> Vec<(Split, Damage)> {
+    let mut all: Vec<Split> = vec![];
+    let n = CLASSES.len();
+    for a in 0..n {
+        for b in a..n {
+            for c in b..n {
+                // the same class twice is a split with fewer classes, taken once
+                if (a == b) != (b == c) && a == b {
+                    continue;
+                }
+                let (most, last) = (if b == a { 0 } else { 11 }, c != b);
+                for x in 0..=most {
+                    for y in 0..=if last { 11 } else { 0 } {
+                        if (b != a) != (x > 0) || last != (y > 0) || x + y > 11 {
+                            continue;
+                        }
+                        let mut s = [0; 12];
+                        s[a] += 12 - x - y;
+                        s[b] += x;
+                        s[c] += y;
+                        all.push(s);
+                    }
                 }
             }
         }
     }
-    fill(&at, 12, [0; 7], &mut all);
-    let mut v: Vec<(Split, Damage)> = all.into_iter().filter(|s| s[keep.0] >= keep.1).filter_map(|s| Some((s, damage(&s, style, item, score, ac, fx)?))).collect();
-    v.sort_by(|a, b| b.1.fight().total_cmp(&a.1.fight()));
+    let mut v: Vec<(Split, Damage)> = all.into_iter().filter_map(|s| Some((s, damage(&s, style, item, score, ac, fx)?))).collect();
+    let classes = |s: &Split| s.iter().filter(|n| **n > 0).count();
+    // to a millionth, so the same damage added up in another order is a tie
+    let round = |d: &Damage| (d.fight() * 1e6).round() as i64;
+    v.sort_by_key(|x| (std::cmp::Reverse(round(&x.1)), classes(&x.0)));
     v
 }
 
@@ -466,18 +530,18 @@ mod tests {
     #[test]
     fn blasts() {
         // Warlock 2 / Sorcerer 10, CHA 17: two feats make it 20, +9 to hit
-        let d = damage(&[0, 0, 0, 0, 0, 10, 2], Style::Blast, None, 17, 16, &Fx::default()).unwrap();
+        let d = damage(&[0, 0, 0, 0, 0, 10, 2, 0, 0, 0, 0, 0], Style::Blast, None, 17, 16, &Fx::default()).unwrap();
         let cast = 3.0 * (0.7 * 10.5 + 0.05 * 5.5);
         assert!((d.opening - 2.0 * cast).abs() < 1e-9 && (d.turn - 2.0 * cast).abs() < 1e-9, "{d:?} {cast}");
-        assert_eq!(feats(&[3, 0, 5, 4, 0, 0, 0]), 2);
-        assert_eq!(feats(&[12, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(feats(&[3, 0, 5, 4, 0, 0, 0, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(feats(&[12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), 4);
     }
 
     #[test]
     fn smites() {
         // caster level 9: one level 5 slot and three level 4 ones all give 5d8
-        assert_eq!(smite(9, 4), 4.0 * 22.5);
-        assert_eq!(smite(1, 5), 2.0 * 9.0);
+        assert_eq!(smite(9, 0, 4), 4.0 * 22.5);
+        assert_eq!(smite(1, 0, 5), 2.0 * 9.0);
     }
 
     #[test]
@@ -524,8 +588,17 @@ mod tests {
                     }
                     println!("    each alone: {}", gear(&db, &p, &s, style, b.who, arm, b.score(), 17, act, &arm.map(|i| effects(&db, i, style, b.who)).unwrap_or_default()).iter().take(16).map(|(i, d)| format!("{} {d:.1}", i.name)).collect::<Vec<_>>().join(", "));
                     if act == 3 {
-                        for keep in [b.keep, ("Fighter", 0)] {
-                            println!("    keep {keep:?}: {}", splits(b.against, keep, style, arm, b.score(), 17, &all).iter().take(6).map(|(s, d)| format!("{} {:.0} ({:.0}/{:.0})", name(s), d.fight(), d.opening, d.turn)).collect::<Vec<_>>().join("; "));
+                        for ac in [15, 17, 20] {
+                            let v = splits(style, arm, b.score(), ac, &all);
+                            println!(
+                                "    ac {ac}, {} splits, now {:?}: {}",
+                                v.len(),
+                                damage(&s, style, arm, b.score(), ac, &all).map(|d| (d.fight().round(), d.later().round())),
+                                v.iter().take(14).map(|(s, d)| format!("{} {:.0} later {:.0}", name(s), d.fight(), d.later())).collect::<Vec<_>>().join("; ")
+                            );
+                            let mut w = v.clone();
+                            w.sort_by(|a, b| (b.1.fight() + b.1.later()).total_cmp(&(a.1.fight() + a.1.later())));
+                            println!("      by both: {}", w.iter().take(10).map(|(s, d)| format!("{} {:.0} later {:.0}", name(s), d.fight(), d.later())).collect::<Vec<_>>().join("; "));
                         }
                     }
                 }
