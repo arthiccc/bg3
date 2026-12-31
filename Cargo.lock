@@ -418,7 +418,7 @@ checksum = "8d521509f38a9ab0fce76656a0416161ee5d42c1eab6672b958391e2ac7a0e31"
 
 [[package]]
 name = "bg3"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "bcdec_rs",
  "eframe",
@@ -426,6 +426,7 @@ dependencies = [
  "lz4_flex",
  "miniz_oxide 0.8.9",
  "roxmltree",
+ "windows-sys 0.61.2",
  "winresource",
  "ww2ogg",
 ]

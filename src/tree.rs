@@ -174,3 +174,36 @@ pub fn loca(b: &[u8]) -> Result<HashMap<String, String>, String> {
     }
     Ok(out)
 }
+
+/// The same file with some of its texts changed.
+pub fn reword(b: &[u8], mut f: impl FnMut(&str, &str) -> Option<String>) -> Result<Vec<u8>, String> {
+    let mut head = Bytes(b);
+    if head.take(4)? != b"LOCA" {
+        return Err("not a loca file".into());
+    }
+    let (n, at) = (head.u32()?, head.u32()?);
+    let mut texts = Bytes(b.get(at as usize..).ok_or("the file is cut short")?);
+    let mut out = b[..12].to_vec();
+    let mut body = Vec::with_capacity(b.len());
+    for _ in 0..n {
+        let (key, version) = (head.take(64)?, head.take(2)?);
+        let len = head.u32()? as usize;
+        let text = texts.take(len)?;
+        let from = body.len();
+        match f(&cstr(key), &cstr(text)) {
+            Some(new) => {
+                body.extend(new.as_bytes());
+                body.push(0);
+            }
+            None => body.extend(text),
+        }
+        out.extend(key);
+        out.extend(version);
+        out.extend(((body.len() - from) as u32).to_le_bytes());
+    }
+    if out.len() != at as usize {
+        return Err("the text file isn't laid out as expected".into());
+    }
+    out.extend(body);
+    Ok(out)
+}

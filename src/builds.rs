@@ -1,5 +1,5 @@
 //! Three plans for each companion: damage, staying alive, and one in between.
-//! Astarion has a second archer. The class splits
+//! Astarion has a second archer, and he and Lae'zel have one for comfort. The class splits
 //! and the damage gear come out of `minmax`, the rest is checked against the
 //! game's files by the tests at the bottom.
 
@@ -47,6 +47,10 @@ impl Build {
     /// Damage with its holes filled.
     pub fn balanced(&self) -> bool {
         self.who.ends_with(", balanced")
+    }
+    /// Survival and luck over damage: fewer misses, failed saves and broken picks.
+    pub fn comfort(&self) -> bool {
+        self.who.ends_with(", comfort")
     }
     /// The score for `minmax::damage`, which takes every feat after the first for
     /// two points of the main ability. Some of a balanced plan's aren't.
@@ -1286,6 +1290,76 @@ pub const BUILDS: &[Build] = &[
             "Land's Stride: rough ground stops slowing him at Ranger 8",
             "Rage works with a bow. It halves what he takes, and it only ends if he neither attacks nor gets hit",
             "Dread Ambusher gives 3 m more on the first turn. Use it to get off the bad floor",
+        ],
+    },
+    Build {
+        who: "Astarion, comfort",
+        title: "Bard who opens doors and vanishes",
+        pitch: "Hard to kill, rarely misses, and locks just open. Greater Invisibility twice a day. Damage comes last.",
+        scores: [8, 16, 16, 8, 12, 14],
+        steps: &[("Rogue", "Assassin", 1), ("Bard", "College of Swords", 8), ("Rogue", "Assassin", 2), ("Fighter", "", 1)],
+        feats: &[(5, "Lucky", "Three times a day, roll again. Works on attacks, saves and locks"), (9, "Tough", "24 more HP by level 12")],
+        picks: &[(2, &["Healing Word", "Longstrider"]), (4, &["Slashing Flourish (Ranged)", "Shatter"]), (5, &["Knock"]), (6, &["Glyph of Warding"]), (7, &["Hypnotic Pattern"]), (8, &["Greater Invisibility"]), (9, &["Dimension Door"]), (12, &["Archery"])],
+        gear: &[
+            (1, &[
+                ("The Graceful Cloth", "for locks and pockets: advantage on the roll. Swap back after"),
+                ("Smuggler's Ring", "for locks and pockets: +2 Sleight of Hand"),
+                ("Disintegrating Night Walkers", "no webs, no slipping, and a teleport"),
+            ]),
+            (2, &[("Cloak of Protection", "+1 AC and saves")]),
+            (3, &[
+                ("The Dead Shot", "proficiency counts twice to hit, which is why he rarely misses"),
+                ("Armour of Agility", "all his Dexterity counts, and +2 on every save"),
+                ("Cloak of Displacement", "enemies have disadvantage on him until something hurts him. Comes back every turn"),
+                ("Mask of Soul Perception", "+2 to hit, and he acts earlier"),
+                ("Knock Knuckle Gloves", "for locks: +1 Sleight of Hand, and they cast Knock"),
+                ("Stillmaker", "Hold Person, just for holding it"),
+            ]),
+        ],
+        style: None,
+        play: &[
+            "Turn one: shoot from stealth before they act, so Assassin gives the action back. Then Greater Invisibility, or another shot",
+            "Greater Invisibility: enemies have disadvantage on him, he has advantage on them. Two per long rest",
+            "In trouble? Dimension Door takes him and one friend out. The boots teleport him for a bonus action",
+            "Defensive Flourish gives AC. Use it when enemies are close",
+            "Big group: Hypnotic Pattern first, then Glyph of Warding or Shatter. Your own people get hit too",
+            "Locks and pockets: cloth, ring and gloves on, Guidance from a friend, then swap back",
+            "Save Lucky for a bad save or a lock you can't fail",
+            "Expertise: Sleight of Hand and Stealth from Rogue, Persuasion and Perception from Bard",
+        ],
+    },
+    Build {
+        who: "Lae'zel, comfort",
+        title: "War cleric who won't fall over",
+        pitch: "Lots of HP, heals, and a storm around her that hurts and slows everyone close. Steady hits instead of big ones.",
+        scores: [17, 8, 16, 10, 14, 8],
+        steps: &[("Fighter", "Battle Master", 5), ("Cleric", "War Domain", 5), ("Fighter", "Battle Master", 2)],
+        feats: &[(4, "Tough", "24 more HP by level 12"), (9, "Ability Improvement", "Strength +2"), (11, "Lucky", "Three times a day, roll again. Save them for saves and natural 1s")],
+        picks: &[(1, &["Defence"]), (3, &["Precision Attack", "Rally", "Evasive Footwork"]), (6, &["Guidance", "Bless", "Healing Word"]), (8, &["Aid"]), (10, &["Spirit Guardians"]), (12, &["Trip Attack", "Riposte"])],
+        gear: &[
+            (1, &[
+                ("Silver Sword of the Astral Plane", "she can't be charmed, and gets advantage on Intelligence, Wisdom and Charisma saves"),
+                ("Gloves of Dexterity", "Dexterity 18, so hers can stay at 8. Get them early or she's slow to act"),
+                ("Grymskull Helm", "no crits on her, half fire damage"),
+            ]),
+            (2, &[("Reaper's Embrace", "every hit on her does 2 less")]),
+            (3, &[
+                ("Amulet of Greater Health", "a lot of HP, and she rarely loses Spirit Guardians"),
+                ("Helm of Balduran", "+1 AC and saves, no crits, no stuns, heals 2 a turn"),
+                ("Helldusk Boots", "can't be shoved, and she can turn a failed save into a success"),
+                ("Armour of Persistence", "resistance and Blade Ward, on top of 2 less from every hit"),
+            ]),
+        ],
+        style: None,
+        play: &[
+            "Cast Spirit Guardians just before the fight, then walk in. Enemies near her get hurt every turn and move at half speed. Friends are safe",
+            "Small fight? Bless instead: +1d4 to hit and on saves for three people. She can only hold one of the two",
+            "Aid every morning: more HP for three people until the next long rest",
+            "Just missed? Precision Attack adds a die. Guided Strike adds 10",
+            "Surrounded? Evasive Footwork gives melee attacks on her disadvantage for a round",
+            "Action Surge is an extra action, back after a short rest",
+            "Guidance on whoever picks the lock or does the talking",
+            "No Great Weapon Master and no Risky Ring: hitting and saving matter more than big numbers here",
         ],
     },
 ];

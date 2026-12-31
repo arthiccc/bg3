@@ -15,6 +15,8 @@ mod levelup;
 mod links;
 mod mapview;
 mod minmax;
+mod outcomes;
+mod overlay;
 mod pages;
 mod pak;
 mod people;
@@ -30,6 +32,7 @@ mod tiles;
 mod tough;
 mod tree;
 mod voice;
+mod watch;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
@@ -263,6 +266,11 @@ struct App {
     quest_part: (String, journal::Part),
     /// conversations also show answers that change nothing
     every_answer: bool,
+    /// the window over the game
+    over: overlay::Shared,
+    /// writing or removing the outcomes, and what came of it
+    writing: Option<Receiver<Result<String, String>>>,
+    wrote: Option<Result<String, String>>,
 }
 
 impl App {
@@ -351,6 +359,9 @@ impl App {
             no_voice: None,
             volume: cc.storage.and_then(|s| s.get_string("volume")).and_then(|v| v.parse().ok()).unwrap_or(0.8_f32).clamp(0.0, 1.0),
             every_answer: false,
+            over: std::sync::Arc::new(std::sync::Mutex::new(overlay::Over::load(&get("over").unwrap_or_default()))),
+            writing: None,
+            wrote: None,
             have: cc.storage.and_then(|s| s.get_string("have")).map(|s| s.lines().map(String::from).collect()).unwrap_or_default(),
             only_missing: true,
             done: lines("done").into_iter().collect(),
@@ -566,7 +577,7 @@ impl App {
         }
     }
 
-    fn settings(&mut self, ui: &mut egui::Ui) {
+    fn settings(&mut self, ui: &mut egui::Ui, db: &Db) {
         ui.set_width(340.0);
         ui.label(RichText::new("Text size").color(DIM));
         ui.horizontal(|ui| {
@@ -580,12 +591,67 @@ impl App {
         ui.checkbox(&mut self.f.honour, "Honour mode").on_hover_text("Use the changes the game loads on top in Honour mode");
         ui.checkbox(&mut self.spoilers, "Show quest spoilers").on_hover_text("Open the endings without clicking each one");
         ui.separator();
+        self.in_game(ui, db);
+        ui.separator();
         ui.label(RichText::new("Game folder").color(DIM));
         ui.add(egui::TextEdit::singleline(&mut self.path).hint_text(r"D:\...\Baldurs Gate 3").desired_width(f32::INFINITY));
-        if ui.add_enabled(self.loading.is_none(), egui::Button::new("Read it again")).on_hover_text("After a game update, or if you changed the folder").clicked() {
+        if ui.add_enabled(self.loading.is_none(), egui::Button::new("Read it again").fill(Color32::from_gray(62))).on_hover_text("After a game update, or if you changed the folder").clicked() {
             let ctx = ui.ctx().clone();
             self.load(&ctx);
             ui.close();
+        }
+    }
+
+    /// The two things that show up while playing.
+    fn in_game(&mut self, ui: &mut egui::Ui, db: &Db) {
+        ui.label(RichText::new("While you play").color(DIM));
+        let mut on = self.floating();
+        if ui.checkbox(&mut on, "Build over the game").on_hover_text("A small window that stays on top, and switches between Astarion and Lae'zel when you select them. The game has to be in Borderless or Windowed").changed() {
+            let ctx = ui.ctx().clone();
+            self.float(&ctx, on, None);
+        }
+        if let Some(r) = self.writing.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            (self.writing, self.wrote) = (None, Some(r));
+        }
+        let folder = PathBuf::from(self.path.trim().trim_matches('"'));
+        let state = outcomes::state(&folder);
+        use outcomes::State;
+        ui.add_space(4.0);
+        ui.label("Outcomes behind dialogue answers").on_hover_text("Adds who likes it, the DC, fights and broken oaths to the answers in the game. English only. Puts one file in Data\\Localization\\English and changes none of the game's own. In co-op only you see it");
+        ui.horizontal(|ui| {
+            if self.writing.is_some() {
+                ui.spinner();
+                ui.label("Working on it");
+                return;
+            }
+            let ready = db.quests.is_some();
+            let name = match state {
+                State::Off => "Add to the game",
+                State::Other => "Replace the text mod that's there",
+                State::On | State::Old => "Make it again",
+            };
+            if ui.add_enabled(ready, egui::Button::new(name).fill(Color32::from_gray(62))).on_disabled_hover_text("Waiting for the quests to load").on_hover_text("Close the game first").clicked() {
+                self.wrote = None;
+                let (tx, rx) = channel();
+                self.writing = Some(rx);
+                let (folder, ctx) = (folder.clone(), ui.ctx().clone());
+                let all = db.quests.as_ref().map(|q| q.for_outcomes()).unwrap_or_default();
+                std::thread::spawn(move || {
+                    tx.send(outcomes::write(&folder, &all).map(|n| format!("Done, {n} answers. Start the game to see them"))).ok();
+                    ctx.request_repaint();
+                });
+            }
+            if matches!(state, State::On | State::Old) && ui.add(egui::Button::new("Remove").fill(Color32::from_gray(62))).clicked() {
+                self.wrote = Some(outcomes::remove(&folder).map(|_| "Removed".into()));
+            }
+        });
+        match (&self.wrote, state) {
+            (Some(Ok(t)), _) => _ = ui.label(RichText::new(t).color(GOOD)),
+            (Some(Err(e)), _) => _ = ui.colored_label(Color32::from_rgb(240, 120, 100), e),
+            (None, State::Old) => _ = ui.colored_label(GOLD, "The game has been updated since. Make it again"),
+            (None, State::Other) => _ = ui.label(RichText::new("Another text mod is there. It would be kept as english.loca.bak").color(DIM)),
+            (None, State::On) => _ = ui.label(RichText::new("It's in the game").color(GOOD)),
+            _ => {}
         }
     }
 
@@ -607,7 +673,7 @@ impl App {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     egui::containers::menu::MenuButton::new("⚙ Settings")
                         .config(egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
-                        .ui(ui, |ui| self.settings(ui));
+                        .ui(ui, |ui| self.settings(ui, &db));
                     if self.f.honour && ui.button(RichText::new("Honour mode").color(GOLD)).on_hover_text("Numbers are for Honour mode. Click to turn it off").clicked() {
                         self.f.honour = false;
                     }
@@ -659,6 +725,7 @@ impl eframe::App for App {
         for (k, v) in [("pins", self.pins.join("\n")), ("recent", self.recent.join("\n")), ("done", self.done.iter().cloned().collect::<Vec<_>>().join("\n")), ("closed", self.closed.iter().cloned().collect::<Vec<_>>().join("\n")), ("act", self.act.into()), ("zoom", self.zoom.to_string()), ("honour", if self.f.honour { "1" } else { "0" }.into())] {
             storage.set_string(k, v);
         }
+        storage.set_string("over", self.over.lock().unwrap_or_else(|e| e.into_inner()).save());
         storage.set_string("volume", self.volume.to_string());
         storage.set_string("spoilers", if self.spoilers { "1" } else { "0" }.into());
     }
@@ -710,6 +777,7 @@ impl eframe::App for App {
         // taken out so pages can read it while they change the rest of the app
         let db = self.db.take().expect("checked above");
         self.pages(ui, &db);
+        self.over_window(&ctx, &db);
         self.remember(&db);
         self.db = Some(db);
     }

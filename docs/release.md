@@ -2,12 +2,12 @@ bg3 items, spells, enemies, quests, people, maps and builds. offline. reads ur o
 
 | | |
 |---|---|
-| **file** | [bg3.exe](https://github.com/arthiccc/bg3/releases/download/0.18.0/bg3.exe) |
+| **file** | [bg3.exe](https://github.com/arthiccc/bg3/releases/download/0.19.0/bg3.exe) |
 | **runs on** | windows 10 or 11, 64-bit (x64). no arm, 32-bit, mac or linux build |
 | **size** | @SIZE@ |
 | **type** | the app itself, not an installer or a zip |
 | **signed** | no, so windows will warn u (see below) |
-| **built by** | [github actions](https://github.com/arthiccc/bg3/actions/workflows/build.yml), from [this code](https://github.com/arthiccc/bg3/tree/0.18.0) |
+| **built by** | [github actions](https://github.com/arthiccc/bg3/actions/workflows/build.yml), from [this code](https://github.com/arthiccc/bg3/tree/0.19.0) |
 | **sha256** | `@SHA256@` |
 
 to check ur copy, run `Get-FileHash bg3.exe` in powershell. it should give the same sha256.
@@ -18,30 +18,32 @@ to check ur copy, run `Get-FileHash bg3.exe` in powershell. it should give the s
 
 > **windows says "windows protected your pc"?** that's cuz the exe isn't signed (certificates cost money). click **more info**, then **run anyway**. rather not? the code is all here, build it urself w/ `cargo build --release`
 
-**needs:** baldur's gate 3 on the same pc. if windows says `VCRUNTIME140.dll` is missing, install microsoft's [visual c++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). it never writes to the game folder.
+**needs:** baldur's gate 3 on the same pc. if windows says `VCRUNTIME140.dll` is missing, install microsoft's [visual c++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). it only writes to the game folder if u turn on dialogue outcomes, see below.
 
-![lae'zel's cleric level, then astarion as a swords bard and the splits table](https://raw.githubusercontent.com/arthiccc/bg3/main/docs/0.18.0.gif)
+![the window over the game, switching from astarion to lae'zel when the portrait changes](https://raw.githubusercontent.com/arthiccc/bg3/main/docs/0.19.0.gif)
 
-## new in 0.18.0
+## new in 0.19.0
 
-**damage builds redone, w/ all 12 classes.** the calculator only knew 7 classes, and i made it keep some of them. now it tries every split over up to three classes, 12,838 of them, and nothing is forced
+two things for while ur playing. both are in **settings**, both are off till u turn them on, and both only touch ur own pc, so co-op friends need nothing and see nothing
 
-| over 3 turns, AC 15 | before | now | later in the day |
-|---|---|---|---|
-| lae'zel: fighter 11 / cleric 1 | 471 | **553** | 448 |
-| astarion: bard 8 / fighter 3 / cleric 1 | 355 | **521** | 437 |
-| astarion, crossbows: bard 6 / rogue 4 / fighter 2 | 391 | **500** | 500 |
-| minthara: paladin 6 / cleric 4 / fighter 2 | 387 | **537** | 275 |
-| minsc: bard 8 / rogue 3 / cleric 1 | 356 | **512** | 431 |
-| wyll: warlock 2 / sorcerer 8 / fighter 2 | 339 | **339** | 226 |
-| karlach: same as before | 436 | **436** | 436 |
+**ur build, over the game**
 
-- **why cleric:** one war domain level is a bonus action attack, 3 times per long rest
-- **why bard:** swords bard's slashing flourish shoots two arrows for one attack, and both can hit the same guy. it comes back on a short rest
-- **later in the day:** new column for when everything that needs a long rest is gone, cuz some builds only look good in the first fight
-- **balanced plans** for lae'zel, astarion, minthara and minsc are redone too. they do 64% to 77% of the new damage, w/ more movement and hp
+- a small window that stays on top: what to do in a fight, what to wear, what to pick next level
+- select astarion or lae'zel in the game and it switches by itself. it looks at the portrait at the bottom of the screen, it doesn't read or change the game's memory
+- everyone else u pick by clicking the name. drag it anywhere, fold it to one line
+- the game has to be in borderless or windowed
 
-a plan is within 5% of the best split, either rested or over a day. minsc isn't a ranger in his damage plan anymore, his balanced one still is. not counted yet: hexblade, arcane archer and monks punching
+**outcomes behind dialogue answers**
+
+`Confess the truth to her. [DC 10 | pass: +10 Shadowheart | fail: -5 Shadowheart]`
+
+- over 8,000 answers: who likes it and by how much, the DC, what pass and fail do, fights, broken oaths, romances
+- made from ur own game files, so it fits the version u have. after a game update the app tells u to make it again
+- it's one file in `Data\Localization\English`, and **remove** deletes it. nothing of the game's own is changed. english only
+- close the game before adding or removing it
+- no note doesn't mean nothing happens. some outcomes are in scripts the app can't follow
+
+**comfort plans** for astarion and lae'zel. fewer misses, fewer failed saves and locks, more hp, damage last
 
 ## good to know
 

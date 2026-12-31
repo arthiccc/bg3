@@ -175,13 +175,19 @@ impl App {
                 }
             });
         }
+        ui.add_space(4.0);
+        let on = self.floating();
+        if ui.button(if on { "Close the window over the game" } else { "Show over the game" }).on_hover_text("A small window that stays on top while you play. Switches between Astarion and Lae'zel when you select them. The game has to be in Borderless or Windowed").clicked() {
+            let ctx = ui.ctx().clone();
+            self.float(&ctx, !on, (!on).then_some(n));
+        }
         ui.add_space(8.0);
         // with room for three columns there's nothing left to hide behind tabs
         let mut flow = self.flow(ui, db, 400.0, 3);
         let whole = flow.columns >= 3;
         if !whole {
             ui.horizontal(|ui| {
-                for (p, name) in [(Part::Levels, "Level up"), (Part::Gear, "Gear"), (Part::Damage, if b.survivor() { "Toughness" } else { "Damage" }), (Part::Play, "How to play")] {
+                for (p, name) in [(Part::Levels, "Level up"), (Part::Gear, "Gear"), (Part::Damage, if b.survivor() || b.comfort() { "Toughness" } else { "Damage" }), (Part::Play, "How to play")] {
                     if ui.add(egui::Button::selectable(self.plan.part == p, RichText::new(name).size(15.0)).min_size(vec2(96.0, 28.0))).clicked() {
                         self.plan.part = p;
                     }
@@ -201,7 +207,7 @@ impl App {
             }
         }
         // what these pages are about goes first
-        if (b.survivor() || b.balanced()) && open(self, Part::Damage) {
+        if (b.survivor() || b.balanced() || b.comfort()) && open(self, Part::Damage) {
             self.tough_part(ui, &mut flow, db, b);
         }
         if open(self, Part::Play) {
@@ -245,10 +251,10 @@ impl App {
                 });
             }
         }
-        if open(self, Part::Damage) && !b.survivor() && !b.balanced() {
+        if open(self, Part::Damage) && !b.survivor() && !b.balanced() && !b.comfort() {
             self.tough_part(ui, &mut flow, db, b);
         }
-        if open(self, Part::Damage) && !b.survivor() {
+        if open(self, Part::Damage) && !b.survivor() && !b.comfort() {
             if self.ranks.as_ref().is_none_or(|k| k.build != n || k.ac != self.attack.ac) {
                 self.ranks = Some(rank(db, db.places.as_ref(), n, self.attack.ac));
             }

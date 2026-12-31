@@ -189,6 +189,10 @@ pub struct Quests {
     /// script -> the one or two quests it's most about
     pub scripts: HashMap<String, Vec<usize>>,
     pub warnings: Vec<String>,
+    /// for `outcomes`: dialogue flag -> (quest, title) it finishes, reaction -> who likes it, difficulty class -> number
+    pub ends: HashMap<String, (String, String)>,
+    pub reactions: HashMap<String, Vec<(String, i32)>>,
+    pub classes: HashMap<String, i32>,
     /// to search quests, conversations and areas by what's in them
     pub index: [Arc<Index>; 5],
     pub people: Vec<crate::people::Character>,
@@ -196,6 +200,10 @@ pub struct Quests {
 }
 
 impl Quests {
+    /// Only what `outcomes` needs, to take to another thread.
+    pub fn for_outcomes(&self) -> Quests {
+        Quests { ends: self.ends.clone(), reactions: self.reactions.clone(), classes: self.classes.clone(), ..Default::default() }
+    }
     pub fn find_people(&mut self, folk: &HashMap<String, crate::places::Folk>, c: &Common) {
         (self.people, self.names) = crate::people::build(self, folk, c);
     }
@@ -437,6 +445,10 @@ pub fn load(paks: &Paks, c: &Common, known_items: &HashSet<String>, tables: &Tab
                     let key = (q, out.quests[q].steps.len());
                     mine.insert(i, key);
                     at.insert((out.quests[q].id.clone(), id.clone()), key);
+                    let quest = &out.quests[q];
+                    if mode & 2 != 0 && !(missed && !paid) && !quest.title.is_empty() && !quest.id.starts_with("HIDDEN") {
+                        out.ends.insert(n.get("DialogFlagGUID").to_string(), (quest.id.clone(), quest.title.clone()));
+                    }
                     step_flags.entry(n.get("DialogFlagGUID").to_string()).or_default().push(key);
                     out.quests[q].steps.push(Step {
                         text: say(n.get("Description")),
@@ -466,6 +478,8 @@ pub fn load(paks: &Paks, c: &Common, known_items: &HashSet<String>, tables: &Tab
     }
     step_flags.remove("00000000-0000-0000-0000-000000000000");
     step_flags.remove("");
+    out.ends.remove("00000000-0000-0000-0000-000000000000");
+    out.ends.remove("");
 
     // scripts: flags that move the journal along
     let mut sources: Vec<(&str, String)> = vec![];
@@ -606,6 +620,7 @@ pub fn load(paks: &Paks, c: &Common, known_items: &HashSet<String>, tables: &Tab
         }
     }
 
+    (out.reactions, out.classes) = (reactions.clone(), classes.clone());
     // conversations. The ones between other people, or shouted in passing, have no choices
     let mut known = Known { c, names, companions: who.values().cloned().collect(), tags, reactions, classes, flags: step_flags, weak, closers: out.quests.iter().enumerate().flat_map(|(q, x)| x.steps.iter().enumerate().filter(|(_, s)| s.closes).map(move |(i, _)| (q, i))).collect(), means };
     let mut talk_files: Vec<String> = files("Story/DialogsBinary/", "Mods")

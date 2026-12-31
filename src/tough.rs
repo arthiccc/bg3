@@ -162,6 +162,8 @@ impl App {
                 "Survivor"
             } else if x.balanced() {
                 "Balanced"
+            } else if x.comfort() {
+                "Comfort"
             } else {
                 "Damage"
             }
