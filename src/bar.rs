@@ -325,9 +325,40 @@ pub fn friend_hurt(s: &Strip) -> bool {
     false
 }
 
-/// Holding a spell shows as a small round icon under the portrait.
-pub fn holding(s: &Strip, off: f32, icons: &Icons, key: &str) -> bool {
-    let Some(i) = icons.at.get(key).map(|n| &icons.all[*n]) else { return false };
+/// Spells that need concentration: (name, icon). Casting one ends the other.
+type Hold = (&'static str, &'static str);
+
+const LAEZEL: &[Hold] = &[
+    ("Spirit Guardians", GUARD),
+    ("Bless", "Spell_Enchantment_Bless"),
+    ("Guidance", "Spell_Divination_Guidance"),
+    ("Resistance", "Spell_Abjuration_Resistance"),
+    ("Shield of Faith", "Spell_Abjuration_ShieldOfFaith"),
+    ("Divine Favour", "Spell_Evocation_DivineFavor"),
+    ("Magic Weapon", "Spell_Transmutation_MagicWeapon"),
+    ("Crusader's Mantle", "Spell_Evocation_CrusadersMantle"),
+    ("Enhance Ability", "Spell_Transmutation_EnhanceAbility"),
+];
+const ASTARION: &[Hold] = &[
+    ("Greater Invisibility", VANISH),
+    ("Invisibility", "Spell_Illusion_Invisibility"),
+    ("Hypnotic Pattern", "Spell_Illusion_HypnoticPattern"),
+    ("Faerie Fire", "Spell_Evocation_FaerieFire"),
+    ("Hold Person", "Spell_Enchantment_HoldPerson"),
+    ("Fog Cloud", "Spell_Conjuration_FogCloud"),
+];
+
+pub fn holds(who: &str) -> &'static [Hold] {
+    match who {
+        "Lae'zel" => LAEZEL,
+        "Astarion" => ASTARION,
+        _ => &[],
+    }
+}
+
+/// The spell that's being kept up. It shows as a small round icon under the
+/// portrait.
+fn held(s: &Strip, off: f32, icons: &Icons, who: &str) -> Option<Hold> {
     let u = unit(s.size);
     let (x, y) = (s.size.0 as f32 / 2.0 - (off + 0.0694) * u, s.size.1 as f32 - 0.0193 * u);
     let round = |v: &[f32]| {
@@ -341,17 +372,17 @@ pub fn holding(s: &Strip, off: f32, icons: &Icons, key: &str) -> bool {
         out
     };
     // corners were cut from the icon, which is fine: they're outside the circle
-    let icon = round(&i.v);
-    let mut best = 0.0f32;
+    let mut all: Vec<(Hold, Vec<f32>, f32)> = holds(who).iter().filter_map(|h| Some((*h, round(&icons.all[*icons.at.get(h.1)?].v), 0.0))).collect();
     for side in [0.0195, 0.0215, 0.0235] {
         for d in 0..49 {
             let (dx, dy) = ((d % 7) as f32 - 3.0, (d / 7) as f32 - 3.0);
             let (x, y, side) = (x + dx * 0.0014 * u - side * u / 2.0, y + dy * 0.0014 * u - side * u / 2.0, side * u);
             let v: Vec<f32> = (0..N * N).flat_map(|i| pixel(s, x + side * ((i % N) as f32 + 0.5) / N as f32, y + side * ((i / N) as f32 + 0.5) / N as f32).unwrap_or_default()).collect();
-            best = best.max(dot(&round(&v), &icon));
+            let v = round(&v);
+            all.iter_mut().for_each(|h| h.2 = h.2.max(dot(&v, &h.1)));
         }
     }
-    best > 0.6
+    all.into_iter().filter(|h| h.2 > 0.6).max_by(|a, b| a.2.total_cmp(&b.2)).map(|h| h.0)
 }
 
 const GUARD: &str = "Spell_Conjuration_SpiritGuardians";
@@ -397,6 +428,9 @@ pub struct Next {
     pub bad: bool,
     /// nothing left, and this is where End Turn is
     pub end: Option<(f32, f32)>,
+    /// the spell that's up, and the buttons that would end it
+    pub held: Option<&'static str>,
+    pub avoid: Vec<(f32, f32)>,
 }
 
 /// Remembers what the screen doesn't show.
@@ -427,6 +461,10 @@ pub fn next(s: &Strip, who: &str, off: f32, icons: &Icons, m: &mut Memory) -> Op
     }
     groups.extend(if bad { moves.bad } else { moves.fine });
     let mut keys: Vec<&str> = groups.iter().flat_map(|g| g.iter().map(|x| x.1)).collect();
+    let up = held(s, off, icons, who);
+    if up.is_some() {
+        keys.extend(holds(who).iter().map(|h| h.1));
+    }
     keys.sort();
     keys.dedup();
     if m.who != who {
@@ -456,7 +494,8 @@ pub fn next(s: &Strip, who: &str, off: f32, icons: &Icons, m: &mut Memory) -> Op
                 && !(*key == WEAPON && (out || spent))
                 && !(*name == "Hide" && spent)
                 && !(*key == SURGE && swing)
-                && !([GUARD, VANISH].contains(key) && holding(s, off, icons, key))
+                && !(*key == GUARD && up.is_some())
+                && !(*key == VANISH && up.is_some_and(|u| u.1 == VANISH))
         });
         if let Some((name, key)) = one {
             press.push((name, found[key].at));
@@ -464,7 +503,8 @@ pub fn next(s: &Strip, who: &str, off: f32, icons: &Icons, m: &mut Memory) -> Op
     }
     // with nothing recognised it's better to say nothing
     let end = (press.is_empty() && !found.is_empty()).then(|| end_turn(s, off));
-    Some(Next { press, bad: bad || friend, end })
+    let avoid = holds(who).iter().filter(|_| up.is_some()).filter_map(|h| found.get(h.1)).filter(|b| b.lit).map(|b| b.at).filter(|at| press.iter().all(|p| p.1 != *at)).collect();
+    Some(Next { press, bad: bad || friend, end, held: up.map(|u| u.0), avoid })
 }
 
 #[cfg(test)]
@@ -532,6 +572,20 @@ mod tests {
         let db = Db::load(std::path::Path::new(&game)).unwrap();
         let icons = Icons::new(&db);
         println!("{} icons", icons.all.len());
+        // the lists against the game's own data
+        for (name, key) in LAEZEL.iter().chain(ASTARION) {
+            let r = db.rules(false);
+            let s: Vec<_> = r.spells.iter().filter(|s| s.name == *name && s.icon == *key).collect();
+            assert!(!s.is_empty() && s.iter().any(|s| s.concentration), "{name} {}", s.len());
+        }
+        for x in crate::overlay::notes("Lae'zel").iter().chain(crate::overlay::notes("Astarion")) {
+            let r = db.rules(false);
+            let s: Vec<_> = r.spells.iter().filter(|s| s.name == x.0).collect();
+            let up = s.iter().any(|s| s.concentration && !s.classes.is_empty());
+            println!("{}: {} found, concentration {up}", x.0, s.len());
+            assert!(!s.is_empty(), "{}", x.0);
+            assert_eq!(up, LAEZEL.iter().chain(ASTARION).any(|h| h.0 == x.0), "{}", x.0);
+        }
         let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).collect();
         files.sort();
         for f in files {
@@ -540,11 +594,11 @@ mod tests {
             let t = std::time::Instant::now();
             let n = next(&s, who, off, &icons, &mut Memory::default());
             if let (Some(n), Ok(to)) = (&n, std::env::var("BG3_OUT")) {
-                let p = crate::arrows::draw(s.size, &n.press.iter().map(|x| x.1).collect::<Vec<_>>(), n.end, n.bad, true);
+                let p = crate::arrows::draw(s.size, &n.press.iter().map(|x| x.1).collect::<Vec<_>>(), n.end, n.bad, &n.avoid, true);
                 let name = f.file_stem().unwrap().to_string_lossy().into_owned();
                 std::fs::write(format!("{to}/{name}_{}_{}_{}_{}.bgra", p.at.0, p.at.1, p.size.0, p.size.1), p.px.concat()).unwrap();
             }
-            println!("{} {who} hurt {:.2} friend {} turn {} holding {} in {:?}\n   {n:?}", f.file_name().unwrap().to_string_lossy(), hurt(&s, off), friend_hurt(&s), my_turn(&s, off), holding(&s, off, &icons, GUARD), t.elapsed());
+            println!("{} {who} hurt {:.2} friend {} turn {} holding {} in {:?}\n   {n:?}", f.file_name().unwrap().to_string_lossy(), hurt(&s, off), friend_hurt(&s), my_turn(&s, off), held(&s, off, &icons, who).map_or("nothing", |h| h.0), t.elapsed());
             let flour = ["Action_DefensiveFlourish_Ranged", "Action_MobileFlourish_Ranged", "Action_SlashingFlourish_Melee"];
             let keys: Vec<&str> = MOVES.iter().filter(|m| m.who == who).flat_map(|m| m.fine.iter().chain(m.bad)).flat_map(|g| g.iter().map(|x| x.1)).chain(flour).collect();
             for (k, b) in keys.iter().zip(find(&s, &icons, &keys)) {

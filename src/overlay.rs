@@ -16,7 +16,7 @@ use crate::{App, DIM, GOLD, GOOD, arrows, bar, watch};
 
 const WIDTH: f32 = 360.0;
 /// The window is as tall as what's in it, up to this.
-const TALL: f32 = 520.0;
+const TALL: f32 = 580.0;
 const SHORT: f32 = 66.0;
 const BAD: Color32 = Color32::from_rgb(255, 92, 80);
 
@@ -26,6 +26,34 @@ enum Part {
     Play,
     Gear,
     Level,
+    Spells,
+}
+
+/// (spell, when, more). What the comfort plans have ready.
+type Note = (&'static str, &'static str, &'static str);
+
+pub fn notes(who: &str) -> &'static [Note] {
+    match who {
+        "Lae'zel" => &[
+            ("Aid", "After a long rest", "more max HP for the party, all day"),
+            ("Guidance", "Before a lock or a talk", "+1d4 on the check"),
+            ("Spirit Guardians", "Enemies close together", "then walk into them"),
+            ("Bless", "One big enemy", "friends hit more and resist more"),
+            ("Spiritual Weapon", "Cast a spell, bonus action left", "stays 10 turns"),
+            ("Sanctuary", "Friend almost dead", "can't be targeted till they attack. Area damage still hurts"),
+            ("Healing Word", "Friend down", "gets one back up from afar"),
+            ("Mass Healing Word", "Several friends hurt", "up to 6 at once"),
+            ("Revivify", "Friend dead", "needs an action, from close by"),
+        ],
+        "Astarion" => &[
+            ("Longstrider", "After a long rest", "walk further, all day"),
+            ("Invisibility", "Sneaking past, no fight", "ends when he attacks"),
+            ("Hypnotic Pattern", "Enemies close together", "a gamble. Hitting one wakes them"),
+            ("Greater Invisibility", "Hurt, surrounded or a boss", "harder to hit. Each attack risks ending it"),
+            ("Healing Word", "Friend down", "gets one back up from afar"),
+        ],
+        _ => &[],
+    }
 }
 
 /// A build as text, so the window doesn't need the rest of the app.
@@ -87,6 +115,18 @@ fn kind(who: &str) -> String {
 }
 
 impl Over {
+    /// The spell that's up, if it's known.
+    fn held(&self) -> Option<&'static str> {
+        // someone picked by hand isn't the one on the screen
+        self.next.as_ref().filter(|_| self.seen == Some(self.who.as_str())).and_then(|n| n.held)
+    }
+    fn high(&self) -> f32 {
+        match (self.folded, self.held()) {
+            (true, Some(_)) => SHORT + 19.0,
+            (true, None) => SHORT,
+            _ => self.tall,
+        }
+    }
     /// The build that's showing. Comfort first for those who have one.
     fn build(&self) -> usize {
         let all = || plans(&self.who).map(|x| x.0);
@@ -107,7 +147,7 @@ impl Over {
         let mut o = Over { who: "Astarion".into(), tall: 330.0, folded: true, ..Default::default() };
         for (k, v) in s.lines().filter_map(|l| l.split_once(' ')) {
             match k {
-                "part" => o.part = [Part::Play, Part::Gear, Part::Level].into_iter().find(|p| v == (*p as u8).to_string()).unwrap_or_default(),
+                "part" => o.part = [Part::Play, Part::Gear, Part::Level, Part::Spells].into_iter().find(|p| v == (*p as u8).to_string()).unwrap_or_default(),
                 "short" => o.folded = v == "1",
                 "who" if BUILDS.iter().any(|b| b.who == v) => o.who = v.into(),
                 "at" => o.at = v.split_once(' ').and_then(|(x, y)| Some(pos2(x.parse().ok()?, y.parse().ok()?))),
@@ -198,7 +238,7 @@ impl App {
             .with_taskbar(false)
             .with_always_on_top()
             .with_active(false)
-            .with_inner_size([WIDTH, if o.folded { SHORT } else { o.tall }])
+            .with_inner_size([WIDTH, o.high()])
             .with_position(o.at.unwrap_or(pos2(24.0, 160.0)));
         drop(o);
         let shared = self.over.clone();
@@ -208,9 +248,10 @@ impl App {
 
 /// The same spots, give or take a pixel or two.
 fn same(a: &Option<bar::Next>, b: &Option<bar::Next>) -> bool {
+    let near = |a: &[(f32, f32)], b: &[(f32, f32)]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a.0 - b.0).abs() + (a.1 - b.1).abs() < 8.0);
     match (a, b) {
         (Some(a), Some(b)) => {
-            a.bad == b.bad && a.end.is_some() == b.end.is_some() && a.press.len() == b.press.len() && a.press.iter().zip(&b.press).all(|(a, b)| a.0 == b.0 && (a.1.0 - b.1.0).abs() + (a.1.1 - b.1.1).abs() < 8.0)
+            a.bad == b.bad && a.end.is_some() == b.end.is_some() && a.held == b.held && near(&a.avoid, &b.avoid) && a.press.len() == b.press.len() && a.press.iter().zip(&b.press).all(|(a, b)| a.0 == b.0 && (a.1.0 - b.1.0).abs() + (a.1.1 - b.1.1).abs() < 8.0)
         }
         (a, b) => a.is_none() && b.is_none(),
     }
@@ -286,7 +327,7 @@ fn watcher(over: Shared, ctx: egui::Context) {
                 match (&next, &seen) {
                     (Some(n), Some((s, corner))) => {
                         let spots: Vec<_> = n.press.iter().map(|x| x.1).collect();
-                        let p = arrows::draw(s.size, &spots, n.end, n.bad, g.unseen);
+                        let p = arrows::draw(s.size, &spots, n.end, n.bad, &n.avoid, g.unseen);
                         g.show(&p, *corner);
                     }
                     _ => g.hide(),
@@ -304,6 +345,11 @@ fn window(ui: &mut Ui, over: &Shared, start: u32) {
     let (closing, at) = ctx.input(|i| (i.viewport().close_requested(), i.viewport().outer_rect.map(|r| r.min)));
     o.at = at.or(o.at);
     let mut hide = closing;
+    // a warning makes the short one a line taller
+    let high = o.high();
+    if o.folded && ctx.input(|i| i.viewport().inner_rect).is_some_and(|r| (r.height() - high).abs() > 1.0) {
+        ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(WIDTH, high)));
+    }
     let n = o.build();
     let b = &BUILDS[n];
     let frame = Frame::new().fill(Color32::from_rgb(20, 17, 15)).stroke(Stroke::new(1.0, EDGE)).inner_margin(Margin::symmetric(12, 8)).corner_radius(CornerRadius::ZERO);
@@ -331,7 +377,7 @@ fn window(ui: &mut Ui, over: &Shared, start: u32) {
                 hide |= ui.small_button("Close").clicked();
                 if ui.small_button(if o.folded { "Open" } else { "Fold" }).clicked() {
                     o.folded = !o.folded;
-                    ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(WIDTH, if o.folded { SHORT } else { o.tall })));
+                    ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(WIDTH, o.high())));
                 }
                 if let Some(c) = o.cards.get(n) {
                     ui.label(RichText::new(&c.split).size(11.5).color(DIM)).on_hover_text(c.plan);
@@ -358,6 +404,9 @@ fn window(ui: &mut Ui, over: &Shared, start: u32) {
                     ui.label(RichText::new(b.title).size(12.0).color(DIM));
                 }
             });
+            if let Some(h) = o.held() {
+                ui.label(RichText::new(format!("{h} is up. Buttons with a red cross end it")).size(12.0).color(BAD));
+            }
             return;
         }
         ui.horizontal_wrapped(|ui| {
@@ -373,7 +422,14 @@ fn window(ui: &mut Ui, over: &Shared, start: u32) {
         });
         ui.separator();
         ui.horizontal(|ui| {
-            for (p, name) in [(Part::Play, "Fight"), (Part::Gear, "Wear"), (Part::Level, "Level up")] {
+            // only some have notes on their spells
+            if notes(&o.who).is_empty() && o.part == Part::Spells {
+                o.part = Part::Play;
+            }
+            for (p, name) in [(Part::Play, "Fight"), (Part::Spells, "Spells"), (Part::Gear, "Wear"), (Part::Level, "Level")] {
+                if p == Part::Spells && notes(&o.who).is_empty() {
+                    continue;
+                }
                 if ui.selectable_label(o.part == p, RichText::new(name).size(14.0)).clicked() {
                     o.part = p;
                 }
@@ -385,7 +441,7 @@ fn window(ui: &mut Ui, over: &Shared, start: u32) {
                     if ui.add_enabled(*level < 12, egui::Button::new("+").small()).clicked() {
                         *level += 1;
                     }
-                    ui.label(RichText::new(format!("Level {level}")).strong());
+                    ui.label(RichText::new(format!("{level}")).strong());
                     if ui.add_enabled(*level > 1, egui::Button::new("-").small()).clicked() {
                         *level -= 1;
                     }
@@ -398,6 +454,32 @@ fn window(ui: &mut Ui, over: &Shared, start: u32) {
                 for p in b.play {
                     ui.label(RichText::new(*p).size(13.0));
                     ui.add_space(2.0);
+                }
+            }
+            Part::Spells => {
+                let up = o.held();
+                let now = |name: &str| o.seen == Some(o.who.as_str()) && o.next.as_ref().is_some_and(|n| n.press.iter().any(|p| p.0 == name));
+                Frame::new().stroke(Stroke::new(1.0, if up.is_some() { BAD } else { EDGE })).corner_radius(4.0).inner_margin(Margin::symmetric(7, 5)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    match up {
+                        Some(h) => ui.label(RichText::new(format!("{h} is up. Casting any of these ends it")).size(13.0).strong().color(BAD)),
+                        None => ui.label(RichText::new("Only one of these at a time. A new one ends the old one").size(12.5).strong().color(GOLD)),
+                    };
+                    ui.label(RichText::new(bar::holds(&o.who).iter().map(|h| h.0).filter(|h| Some(*h) != up).collect::<Vec<_>>().join(", ")).size(12.0));
+                });
+                ui.add_space(2.0);
+                for (spell, when, more) in notes(&o.who) {
+                    let now = now(spell);
+                    let fill = if now { Color32::from_rgb(92, 66, 26) } else { Color32::TRANSPARENT };
+                    Frame::new().fill(fill).corner_radius(4.0).inner_margin(Margin::symmetric(5, 2)).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(*when).size(13.0).strong());
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(if now { format!("now: {spell}") } else { spell.to_string() }).size(13.0).strong().color(GOOD)));
+                        });
+                        ui.label(RichText::new(*more).size(11.5).color(DIM));
+                    });
                 }
             }
             Part::Gear => {

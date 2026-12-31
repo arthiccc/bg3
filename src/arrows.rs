@@ -48,8 +48,8 @@ impl Picture {
 }
 
 /// Draws them for a game this big. `round` is End Turn, which has no number.
-/// Without `full` only the frames.
-pub fn draw(size: (usize, usize), press: &[(f32, f32)], round: Option<(f32, f32)>, bad: bool, full: bool) -> Picture {
+/// `avoid` get a small red cross. Without `full` only the frames.
+pub fn draw(size: (usize, usize), press: &[(f32, f32)], round: Option<(f32, f32)>, bad: bool, avoid: &[(f32, f32)], full: bool) -> Picture {
     let u = crate::watch::unit(size);
     let (left, top) = ((size.0 as f32 / 2.0 - u * 0.75).max(0.0) as i32, (size.1 as f32 - u * 0.34).max(0.0) as i32);
     let long = ((u * 1.45) as i32).min(size.0 as i32 - left);
@@ -74,6 +74,14 @@ pub fn draw(size: (usize, usize), press: &[(f32, f32)], round: Option<(f32, f32)
     }
     if !full {
         return p;
+    }
+    for b in avoid {
+        let at = (b.0 - 18.0 * k, b.1 + 18.0 * k);
+        for (r, c) in [(12.5 * k, INK), (10.5 * k, RED)] {
+            p.paint(at, 16.0 * k, c, |x, y| x.hypot(y) - r);
+        }
+        let e = 4.5 * k;
+        p.paint(at, 12.0 * k, INK, |x, y| line((x, y), (-e, -e), (e, e)).min(line((x, y), (-e, e), (e, -e))) - 1.6 * k);
     }
     // arrows last, so no frame covers one
     for (n, b) in press.iter().map(|b| (*b, half)).chain(round.map(|e| (e, 84.0 * k))).enumerate() {
@@ -224,13 +232,16 @@ mod tests {
         for size in [(1280, 720), (2560, 1440), (3440, 1440), (1920, 1200), (640, 360)] {
             let u = crate::watch::unit(size);
             let (x, y) = (size.0 as f32 / 2.0, size.1 as f32 - 0.11 * u);
-            let p = draw(size, &[(x, y), (x + 0.2 * u, y)], Some((x + 0.488 * u, size.1 as f32 - 0.086 * u)), false, true);
+            let p = draw(size, &[(x, y), (x + 0.2 * u, y)], Some((x + 0.488 * u, size.1 as f32 - 0.086 * u)), false, &[(x - 0.2 * u, y)], true);
             let at = |x: f32, y: f32| p.px[(y as i32 - p.at.1) as usize * p.size.0 as usize + (x as i32 - p.at.0) as usize];
             // the button itself stays clear, its frame doesn't
             assert_eq!(at(x, y), [0; 4], "{size:?}");
             assert!(at(x + 29.0 * u / 1440.0, y)[3] > 200, "{size:?}");
             // the arrow is above it
             assert!(at(x, y - 40.0 * u / 1440.0)[3] > 200, "{size:?}");
+            // the cross is in the corner of its button
+            assert!(at(x - 0.2 * u - 18.0 * u / 1440.0, y + 9.5 * u / 1440.0)[3] > 200, "{size:?}");
+            assert_eq!(at(x - 0.2 * u + 10.0 * u / 1440.0, y - 10.0 * u / 1440.0), [0; 4], "{size:?}");
             // never brighter than see-through allows
             assert!(p.px.iter().all(|p| p[..3].iter().all(|c| *c <= p[3])));
         }
@@ -243,7 +254,7 @@ mod tests {
         use windows_sys::Win32::UI::WindowsAndMessaging::*;
         let mut w = Window::new().expect("no window");
         let size = (1000, 700);
-        let p = draw(size, &[(500.0, 620.0)], None, false, true);
+        let p = draw(size, &[(500.0, 620.0)], None, false, &[], true);
         assert!(w.show(&p, (0, 0)));
         w.answer();
         // SAFETY: our own window
