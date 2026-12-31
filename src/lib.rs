@@ -2,6 +2,8 @@
 //! game files.
 
 mod advice;
+mod arrows;
+mod bar;
 mod bonds;
 mod builds;
 mod calc;
@@ -454,6 +456,7 @@ impl App {
         self.loading = None;
         match done {
             Ok(mut db) => {
+                self.over.lock().unwrap_or_else(|e| e.into_inner()).icons = Some(std::sync::Arc::new(bar::Icons::new(&db)));
                 self.sheets = std::mem::take(&mut db.sheets)
                     .into_iter()
                     .enumerate()
@@ -609,6 +612,11 @@ impl App {
         if ui.checkbox(&mut on, "Build over the game").on_hover_text("A small window that stays on top, and switches between Astarion and Lae'zel when you select them. The game has to be in Borderless or Windowed").changed() {
             let ctx = ui.ctx().clone();
             self.float(&ctx, on, None);
+        }
+        let mut on = self.pointing();
+        if ui.checkbox(&mut on, "Arrows on the buttons to press").on_hover_text("For Astarion and Lae'zel, on their turn. Numbered arrows point at the buttons on your hotbar, wherever you put them, and skip what's used up. It only looks at the screen. Clicks go through").changed() {
+            let ctx = ui.ctx().clone();
+            self.point(&ctx, on);
         }
         if let Some(r) = self.writing.as_ref().and_then(|rx| rx.try_recv().ok()) {
             (self.writing, self.wrote) = (None, Some(r));

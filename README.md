@@ -32,6 +32,7 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust). built w
 - **essentials:** what to always carry and how many, what not to sell, and a shopping list per act w/ which trader has it. tick stuff off as u get it. point at an item to see what it does
 - **builds:** a level 1 to 12 plan for all 10 companions, laid out like leveling up in the game. go level by level, see what to pick and what u get, and click anything to read what it does. the app works out the damage itself from ur game files: best weapons u can get by each act, damage per turn vs any AC, and every split over up to three of the 12 classes compared. everyone also has a balanced plan that fixes what's wrong w/ the damage one, and a plan for staying alive: more hp, more movement, not slipping on ice and grease, and passing dialogue checks, w/ all three next to each other. astarion and lae'zel also have a comfort plan: fewer misses, failed saves and broken picks, damage last
 - **over the game:** a small window that stays on top while u play, w/ what to do, wear and pick next. it sees who's selected from the portrait on screen, and switches between astarion and lae'zel by itself. everyone else u pick by hand
+- **arrows on the buttons:** on astarion's and lae'zel's turn, numbered arrows on the hotbar show what to press next. skips what's used up, puts heals first when someone's badly hurt
 - **outcomes in dialogue:** adds what an answer does behind the answer, in the game: who likes it and by how much, the DC, pass and fail, fights, broken oaths, romances. off till u turn it on. in co-op only u see it
 - **honour mode** switch, and what it changes on each page
 - **compare** up to 6 weapons or armour pieces side by side
@@ -60,6 +61,7 @@ same idea as [blitzkit-rust](https://github.com/arthiccc/blitzkit-rust). built w
 - some creatures only have an internal name
 - the build maths counts dice, bonuses, class rules and item effects that change attacks. it doesn't count spells, elixirs or party buffs. what's in and out is listed on the page
 - an enemy's final AC. it shows the value in the files, before dex and gear
+- the arrows are a fixed order. they don't know where enemies are, and don't show in screenshots
 - the window over the game only knows astarion's and lae'zel's portraits, w/ their usual looks. it needs the game in borderless or windowed
 - languages other than english
 

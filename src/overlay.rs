@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, CornerRadius, Frame, Margin, RichText, ScrollArea, Sense, Stroke, Ui, ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2};
 
@@ -12,12 +12,13 @@ use crate::builds::{BUILDS, plans};
 use crate::db::Db;
 use crate::levelup::{EDGE, gains, scores};
 use crate::pages::{ABILITIES, minmax_name};
-use crate::{App, DIM, GOLD, GOOD, watch};
+use crate::{App, DIM, GOLD, GOOD, arrows, bar, watch};
 
 const WIDTH: f32 = 360.0;
 /// The window is as tall as what's in it, up to this.
 const TALL: f32 = 520.0;
-const SHORT: f32 = 44.0;
+const SHORT: f32 = 66.0;
+const BAD: Color32 = Color32::from_rgb(255, 92, 80);
 
 #[derive(PartialEq, Clone, Copy, Default)]
 enum Part {
@@ -39,6 +40,12 @@ struct Card {
 #[derive(Default)]
 pub struct Over {
     pub on: bool,
+    /// arrows on the buttons to press
+    pub arrows: bool,
+    /// what's on a button looks like. Comes with the game's files
+    pub icons: Option<Arc<bar::Icons>>,
+    /// what the arrows point at now
+    next: Option<bar::Next>,
     /// the watcher is running
     watching: bool,
     who: String,
@@ -88,7 +95,7 @@ impl Over {
     }
     /// Settings as text, and back.
     pub fn save(&self) -> String {
-        let mut out = vec![format!("part {}", self.part as u8), format!("folded {}", self.folded as u8), format!("who {}", self.who)];
+        let mut out = vec![format!("part {}", self.part as u8), format!("short {}", self.folded as u8), format!("who {}", self.who)];
         out.extend(self.at.map(|p| format!("at {} {}", p.x, p.y)));
         // by name: numbers move when a build is added
         out.extend(self.plan.values().filter_map(|n| BUILDS.get(*n)).map(|b| format!("plan {}", b.who)));
@@ -96,11 +103,12 @@ impl Over {
         out.join("\n")
     }
     pub fn load(s: &str) -> Over {
-        let mut o = Over { who: "Astarion".into(), tall: 330.0, ..Default::default() };
+        // one line, till it's opened
+        let mut o = Over { who: "Astarion".into(), tall: 330.0, folded: true, ..Default::default() };
         for (k, v) in s.lines().filter_map(|l| l.split_once(' ')) {
             match k {
                 "part" => o.part = [Part::Play, Part::Gear, Part::Level].into_iter().find(|p| v == (*p as u8).to_string()).unwrap_or_default(),
-                "folded" => o.folded = v == "1",
+                "short" => o.folded = v == "1",
                 "who" if BUILDS.iter().any(|b| b.who == v) => o.who = v.into(),
                 "at" => o.at = v.split_once(' ').and_then(|(x, y)| Some(pos2(x.parse().ok()?, y.parse().ok()?))),
                 "plan" => {
@@ -135,6 +143,18 @@ impl App {
             watcher(self.over.clone(), ctx.clone());
         }
         ctx.request_repaint_of(id());
+    }
+
+    /// The arrows, on or off. They come with the window, which can be closed.
+    pub fn point(&mut self, ctx: &egui::Context, on: bool) {
+        get(&self.over).arrows = on;
+        if on {
+            self.float(ctx, true, None);
+        }
+    }
+
+    pub fn pointing(&self) -> bool {
+        get(&self.over).arrows
     }
 
     pub fn floating(&self) -> bool {
@@ -186,24 +206,95 @@ impl App {
     }
 }
 
-/// Looks at the screen twice a second while the window is up.
+/// The same spots, give or take a pixel or two.
+fn same(a: &Option<bar::Next>, b: &Option<bar::Next>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => {
+            a.bad == b.bad && a.end.is_some() == b.end.is_some() && a.press.len() == b.press.len() && a.press.iter().zip(&b.press).all(|(a, b)| a.0 == b.0 && (a.1.0 - b.1.0).abs() + (a.1.1 - b.1.1).abs() < 8.0)
+        }
+        (a, b) => a.is_none() && b.is_none(),
+    }
+}
+
+/// Looks at the screen three times a second while the window or the arrows are up.
 fn watcher(over: Shared, ctx: egui::Context) {
     std::thread::spawn(move || {
+        let mut glass = None;
+        let mut memory = bar::Memory::default();
+        // what was seen last, and since when
+        let (mut last, mut since) = (None, Instant::now());
         loop {
-            std::thread::sleep(Duration::from_millis(450));
-            if !get(&over).on {
-                break;
+            for _ in 0..10 {
+                std::thread::sleep(Duration::from_millis(30));
+                if let Some(g) = &glass {
+                    arrows::Window::answer(g);
+                }
             }
-            let Some(who) = watch::look().and_then(|s| watch::who(&s)) else { continue };
-            let mut o = get(&over);
-            if o.seen != Some(who) {
-                o.seen = Some(who);
-                o.who = who.into();
-                drop(o);
-                ctx.request_repaint_of(id());
+            let (icons, pointing) = {
+                let mut o = get(&over);
+                if !o.on && !o.arrows {
+                    // under the same lock, or turning it on now would start nothing
+                    (o.watching, o.next) = (false, None);
+                    break;
+                }
+                (o.icons.clone(), o.arrows)
+            };
+            let seen = watch::look();
+            let who = seen.as_ref().and_then(|(s, _)| watch::who(s));
+            if let Some((who, _)) = who {
+                let mut o = get(&over);
+                if o.seen != Some(who) {
+                    o.seen = Some(who);
+                    o.who = who.into();
+                    drop(o);
+                    ctx.request_repaint_of(id());
+                }
             }
+            let next = match (&seen, who, &icons) {
+                (Some((s, _)), Some((who, off)), Some(icons)) if pointing => bar::next(s, who, off, icons, &mut memory),
+                _ => None,
+            };
+            if !same(&next, &last) {
+                since = Instant::now();
+                last = next.clone();
+            }
+            // buttons go grey during an attack too, so "nothing left" has to last
+            let wait = match &next {
+                None => 0,
+                Some(n) if n.press.is_empty() => 4000,
+                Some(_) => 250,
+            };
+            let shown = get(&over).next.clone();
+            if since.elapsed() < Duration::from_millis(wait) {
+                // greyed out buttons shouldn't keep their arrows meanwhile
+                if next.is_some_and(|n| n.press.is_empty()) && shown.is_some() {
+                    get(&over).next = None;
+                    if let Some(g) = &mut glass {
+                        arrows::Window::hide(g);
+                    }
+                    ctx.request_repaint_of(id());
+                }
+                continue;
+            }
+            if same(&next, &shown) {
+                continue;
+            }
+            if glass.is_none() && next.is_some() {
+                glass = arrows::Window::new();
+            }
+            if let Some(g) = &mut glass {
+                match (&next, &seen) {
+                    (Some(n), Some((s, corner))) => {
+                        let spots: Vec<_> = n.press.iter().map(|x| x.1).collect();
+                        let p = arrows::draw(s.size, &spots, n.end, n.bad, g.unseen);
+                        g.show(&p, *corner);
+                    }
+                    _ => g.hide(),
+                }
+            }
+            get(&over).next = next;
+            ctx.request_repaint_of(id());
         }
-        get(&over).watching = false;
     });
 }
 
@@ -248,6 +339,25 @@ fn window(ui: &mut Ui, over: &Shared, start: u32) {
             });
         });
         if o.folded {
+            ui.horizontal(|ui| match &o.next {
+                Some(n) if n.end.is_some() => {
+                    ui.label("Nothing left. End the turn");
+                }
+                Some(n) if !n.press.is_empty() => {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    for (i, (name, _)) in n.press.iter().enumerate() {
+                        ui.label(RichText::new(format!("{}", i + 1)).strong().color(if n.bad { BAD } else { GOLD }));
+                        ui.label(RichText::new(*name).size(12.5));
+                        ui.add_space(4.0);
+                    }
+                }
+                _ if o.arrows => {
+                    ui.label(RichText::new("Arrows show up on your turn").size(12.0).color(DIM));
+                }
+                _ => {
+                    ui.label(RichText::new(b.title).size(12.0).color(DIM));
+                }
+            });
             return;
         }
         ui.horizontal_wrapped(|ui| {

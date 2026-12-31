@@ -11,6 +11,9 @@ pub struct Strip {
     pub at: (usize, usize),
     pub width: usize,
     pub grey: Vec<u8>,
+    pub rgb: Vec<[u8; 3]>,
+    /// the party's portraits on the left: how wide, and the pixels
+    pub party: (usize, Vec<[u8; 3]>),
 }
 
 const W: usize = 16;
@@ -51,17 +54,23 @@ const FACES: [(&str, [u8; W * H]); 2] = [
 const SURE: f32 = 0.8;
 
 /// The game sizes its interface by whichever side is tighter.
-fn unit(size: (usize, usize)) -> f32 {
+pub fn unit(size: (usize, usize)) -> f32 {
     (size.1 as f32).min(size.0 as f32 * 9.0 / 16.0)
 }
 
-/// Left, top, right, bottom of where the portrait can be. It moves sideways
-/// with the length of the hotbar.
+/// Left, top, right, bottom of the hotbar with the portrait and End Turn. Those
+/// two move sideways with its length.
 pub fn area(size: (usize, usize)) -> (usize, usize, usize, usize) {
     let (w, h, u) = (size.0 as f32, size.1 as f32, unit(size));
     let x = |v: f32| v.clamp(0.0, w) as usize;
     let y = |v: f32| v.clamp(0.0, h) as usize;
-    (x(w / 2.0 - u * 0.69), y(h - u * 0.154), x(w / 2.0 - u * 0.30), y(h - u * 0.049))
+    (x(w / 2.0 - u * 0.75), y(h - u * 0.26), x(w / 2.0 + u * 0.70), size.1)
+}
+
+/// The same for the party's portraits, without their frames.
+fn party(size: (usize, usize)) -> (usize, usize, usize, usize) {
+    let (h, u) = (size.1 as f32, unit(size));
+    ((u * 0.013) as usize, (h / 2.0 - u * 0.32) as usize, (u * 0.075) as usize, (h / 2.0 + u * 0.32) as usize)
 }
 
 /// Only the middle of the picture, without the round frame.
@@ -82,10 +91,10 @@ fn level(v: &[f32; W * H]) -> [f32; W * H] {
     out.map(|x| x / size)
 }
 
-/// How much each of them is in the picture, best place first.
-fn scores(s: &Strip) -> [(&'static str, f32); 2] {
+/// How much each of them is in the picture, and how far left of the middle.
+fn scores(s: &Strip) -> [(&'static str, f32, f32); 2] {
     let height = if s.width == 0 { 0 } else { s.grey.len() / s.width };
-    let mut out: [(&str, f32); 2] = FACES.map(|f| (f.0, -1.0));
+    let mut out: [(&str, f32, f32); 2] = FACES.map(|f| (f.0, -1.0, 0.0));
     // sums of everything above and left, so any box is four lookups
     let mut sums = vec![0u32; (s.width + 1) * (height + 1)];
     for y in 0..height {
@@ -100,7 +109,8 @@ fn scores(s: &Strip) -> [(&'static str, f32); 2] {
     let (u, w, h) = (unit(s.size), s.size.0 as f32, s.size.1 as f32);
     let r = u * 0.058;
     for step in 0..=60 {
-        let x = w / 2.0 - u * (0.38 + 0.004 * step as f32) - r - s.at.0 as f32;
+        let off = 0.38 + 0.004 * step as f32;
+        let x = w / 2.0 - u * off - r - s.at.0 as f32;
         for dy in [-0.006, 0.0, 0.006] {
             let y = h - u * (0.086 + dy) - r - s.at.1 as f32;
             let edge = |from: f32, n: usize, of: usize, long: f32| (from + long * n as f32 / of as f32).round();
@@ -117,26 +127,31 @@ fn scores(s: &Strip) -> [(&'static str, f32); 2] {
             }
             let v = level(&v);
             for (o, f) in out.iter_mut().zip(&faces) {
-                o.1 = o.1.max(v.iter().zip(f).map(|(a, b)| a * b).sum::<f32>());
+                let fit = v.iter().zip(f).map(|(a, b)| a * b).sum::<f32>();
+                if fit > o.1 {
+                    (o.1, o.2) = (fit, off);
+                }
             }
         }
     }
     out
 }
 
-/// Who's selected, if it's plain to see.
-pub fn who(s: &Strip) -> Option<&'static str> {
-    scores(s).into_iter().filter(|x| x.1 > SURE).max_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0)
+/// Who's selected, if it's plain to see, and how far their portrait is from the
+/// middle of the screen.
+pub fn who(s: &Strip) -> Option<(&'static str, f32)> {
+    scores(s).into_iter().filter(|x| x.1 > SURE).max_by(|a, b| a.1.total_cmp(&b.1)).map(|x| (x.0, x.2))
 }
 
-/// The strip with the portrait, if the game is what's in front.
+/// The hotbar and the party, if the game is what's in front, and where the game
+/// is on the screen.
 #[cfg(windows)]
-pub fn look() -> Option<Strip> {
+pub fn look() -> Option<(Strip, (i32, i32))> {
     use windows_sys::Win32::Foundation::{POINT, RECT};
-    use windows_sys::Win32::Graphics::Gdi::{BI_RGB, BITMAPINFO, BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SRCCOPY, SelectObject};
+    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, GetForegroundWindow, GetWindowTextW};
     // SAFETY: plain Win32 calls on handles that are checked and given back, and
-    // the buffer is as big as the header says
+    // every buffer is as big as the call is told
     unsafe {
         let window = GetForegroundWindow();
         if window.is_null() {
@@ -153,7 +168,18 @@ pub fn look() -> Option<Strip> {
             return None;
         }
         let size = (r.right as usize, r.bottom as usize);
-        let (left, top, right, low) = area(size);
+        let bar = grab(area(size), (p.x, p.y))?;
+        let side = grab(party(size), (p.x, p.y))?;
+        Some((strip(size, bar, side), (p.x, p.y)))
+    }
+}
+
+/// Copies a piece of the screen. `from` is the game's corner.
+#[cfg(windows)]
+pub fn grab((left, top, right, low): (usize, usize, usize, usize), from: (i32, i32)) -> Option<Vec<[u8; 3]>> {
+    use windows_sys::Win32::Graphics::Gdi::{BI_RGB, BITMAPINFO, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SRCCOPY, SelectObject};
+    // SAFETY: as in `look`
+    unsafe {
         let (w, h) = ((right - left) as i32, (low - top) as i32);
         let screen = GetDC(std::ptr::null_mut());
         if screen.is_null() {
@@ -165,7 +191,7 @@ pub fn look() -> Option<Strip> {
         let mut ok = false;
         if !copy.is_null() && !picture.is_null() {
             let before = SelectObject(copy, picture);
-            ok = BitBlt(copy, 0, 0, w, h, screen, p.x + left as i32, p.y + top as i32, SRCCOPY) != 0;
+            ok = BitBlt(copy, 0, 0, w, h, screen, from.0 + left as i32, from.1 + top as i32, SRCCOPY) != 0;
             SelectObject(copy, before);
             let mut info: BITMAPINFO = std::mem::zeroed();
             info.bmiHeader.biSize = size_of_val(&info.bmiHeader) as u32;
@@ -180,14 +206,20 @@ pub fn look() -> Option<Strip> {
             DeleteDC(copy);
         }
         ReleaseDC(std::ptr::null_mut(), screen);
-        ok.then(|| Strip { size, at: (left, top), width: w as usize, grey: raw.chunks_exact(4).map(|c| grey(c[2], c[1], c[0])).collect() })
+        ok.then(|| raw.chunks_exact(4).map(|c| [c[2], c[1], c[0]]).collect())
     }
+}
+
+fn strip(size: (usize, usize), rgb: Vec<[u8; 3]>, side: Vec<[u8; 3]>) -> Strip {
+    let (left, top, right, _) = area(size);
+    let p = party(size);
+    Strip { size, at: (left, top), width: right - left, grey: rgb.iter().map(|c| grey(c[0], c[1], c[2])).collect(), rgb, party: (p.2 - p.0, side) }
 }
 
 /// Elsewhere there's no game. A picture of one does for trying things out.
 #[cfg(not(windows))]
-pub fn look() -> Option<Strip> {
-    picture(std::path::Path::new(&std::env::var("BG3_SCREEN").ok()?))
+pub fn look() -> Option<(Strip, (i32, i32))> {
+    Some((picture(std::path::Path::new(&std::env::var("BG3_SCREEN").ok()?))?, (0, 0)))
 }
 
 fn grey(r: u8, g: u8, b: u8) -> u8 {
@@ -195,12 +227,11 @@ fn grey(r: u8, g: u8, b: u8) -> u8 {
 }
 
 #[cfg(any(test, not(windows)))]
-fn picture(path: &std::path::Path) -> Option<Strip> {
+pub fn picture(path: &std::path::Path) -> Option<Strip> {
     let i = eframe::icon_data::from_png_bytes(&std::fs::read(path).ok()?).ok()?;
     let size = (i.width as usize, i.height as usize);
-    let (left, top, right, low) = area(size);
-    let grey = (top..low).flat_map(|y| (left..right).map(move |x| (y * size.0 + x) * 4)).map(|o| grey(i.rgba[o], i.rgba[o + 1], i.rgba[o + 2])).collect();
-    Some(Strip { size, at: (left, top), width: right - left, grey })
+    let cut = |(left, top, right, low): (usize, usize, usize, usize)| (top..low).flat_map(|y| (left..right).map(move |x| (y * size.0 + x) * 4)).map(|o| [i.rgba[o], i.rgba[o + 1], i.rgba[o + 2]]).collect();
+    Some(strip(size, cut(area(size)), cut(party(size))))
 }
 
 #[cfg(test)]
@@ -224,19 +255,19 @@ mod tests {
                 });
             }
         }
-        Strip { size, at: (left, top), width: right - left, grey }
+        Strip { size, at: (left, top), width: right - left, rgb: vec![], party: (0, vec![]), grey }
     }
 
     #[test]
     fn knows_them_apart() {
         for size in [(1280, 720), (1920, 1080), (2560, 1440), (3440, 1440), (1920, 1200)] {
             for off in [0.42, 0.488, 0.54, 0.6] {
-                assert_eq!(who(&drawn(size, off, Some(0))), Some("Astarion"), "{size:?} {off}");
-                assert_eq!(who(&drawn(size, off, Some(1))), Some("Lae'zel"), "{size:?} {off}");
+                assert_eq!(who(&drawn(size, off, Some(0))).map(|x| x.0), Some("Astarion"), "{size:?} {off}");
+                assert_eq!(who(&drawn(size, off, Some(1))).map(|x| x.0), Some("Lae'zel"), "{size:?} {off}");
             }
             assert_eq!(who(&drawn(size, 0.488, None)), None);
         }
-        assert_eq!(who(&Strip { size: (10, 10), at: (0, 0), width: 0, grey: vec![] }), None);
+        assert_eq!(who(&Strip { size: (10, 10), at: (0, 0), width: 0, grey: vec![], rgb: vec![], party: (0, vec![]) }), None);
     }
 
     /// Never crashes on whatever screen it's run on.
@@ -254,7 +285,7 @@ mod tests {
             let name = f.file_name().to_string_lossy().into_owned();
             let s = picture(&f.path()).unwrap();
             println!("{name} {:?}", scores(&s));
-            if who(&s).unwrap_or("none") != name.split('-').next().unwrap() {
+            if who(&s).map_or("none", |x| x.0) != name.split('-').next().unwrap() {
                 wrong.push(name);
             }
         }
