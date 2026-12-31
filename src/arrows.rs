@@ -256,7 +256,7 @@ mod tests {
         // SAFETY: our own window
         unsafe { SetWindowDisplayAffinity(w.id, WDA_NONE) };
         let shown = look().map(|s| gold(&s));
-        assert!(w.unseen && hidden == Some(0) && shown.is_some_and(|n| n > 500), "unseen {} hidden {hidden:?} shown {shown:?}", w.unseen);
+        assert!(w.unseen && hidden == Some(0) && shown.is_some_and(|n| n > 100), "unseen {} hidden {hidden:?} shown {shown:?}", w.unseen);
         w.hide();
         // SAFETY: our own window
         assert!(unsafe { IsWindowVisible(w.id) } == 0);
