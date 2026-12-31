@@ -117,7 +117,8 @@ impl Window {
         unsafe {
             let me = GetModuleHandleW(std::ptr::null());
             let mut class: WNDCLASSW = std::mem::zeroed();
-            (class.lpfnWndProc, class.hInstance, class.lpszClassName) = (Some(DefWindowProcW), me, name.as_ptr());
+            class.lpfnWndProc = Some(DefWindowProcW);
+            (class.hInstance, class.lpszClassName) = (me, name.as_ptr());
             RegisterClassW(&class); // fails the second time, which is fine
             let id = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, name.as_ptr(), name.as_ptr(), WS_POPUP, 0, 0, 1, 1, std::ptr::null_mut(), std::ptr::null_mut(), me, std::ptr::null());
             if id.is_null() {
@@ -241,7 +242,6 @@ mod tests {
     fn shows() {
         use windows_sys::Win32::UI::WindowsAndMessaging::*;
         let mut w = Window::new().expect("no window");
-        println!("left out of screen copies: {}", w.unseen);
         let size = (1000, 700);
         let p = draw(size, &[(500.0, 620.0)], None, false, true);
         assert!(w.show(&p, (0, 0)));
@@ -256,11 +256,7 @@ mod tests {
         // SAFETY: our own window
         unsafe { SetWindowDisplayAffinity(w.id, WDA_NONE) };
         let shown = look().map(|s| gold(&s));
-        println!("gold pixels: {hidden:?} left out, {shown:?} not");
-        // a machine without a screen gives nothing, so only a real copy counts
-        if shown.is_some_and(|n| n > 0) && w.unseen {
-            assert_eq!(hidden, Some(0));
-        }
+        assert!(w.unseen && hidden == Some(0) && shown.is_some_and(|n| n > 500), "unseen {} hidden {hidden:?} shown {shown:?}", w.unseen);
         w.hide();
         // SAFETY: our own window
         assert!(unsafe { IsWindowVisible(w.id) } == 0);
